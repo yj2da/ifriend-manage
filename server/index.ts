@@ -485,8 +485,10 @@ app.post('/api/reset-seed', (req, res) => {
   res.json(db);
 });
 
-// Serve built frontend in production
-const distDir = path.resolve(__dirname, '..', 'dist');
+// Serve built frontend in production (works from both server/index.ts and dist/server.mjs)
+const distDir = fs.existsSync(path.resolve(__dirname, 'index.html'))
+  ? __dirname
+  : path.resolve(__dirname, '..', 'dist');
 if (fs.existsSync(distDir)) {
   app.use(express.static(distDir));
   app.get('/{*splat}', (_req, res) => {

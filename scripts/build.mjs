@@ -87,4 +87,16 @@ const html = `<!doctype html>
 `;
 
 fs.writeFileSync(path.join(distDir, 'index.html'), html, 'utf-8');
-console.log('[build] Done -> dist/index.html & dist/app.js');
+
+console.log('[build] Bundling Express server with esbuild-wasm...');
+await esbuild.build({
+  entryPoints: [path.join(rootDir, 'server', 'index.ts')],
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  packages: 'external',
+  target: ['node20'],
+  outfile: path.join(distDir, 'server.mjs'),
+});
+
+console.log('[build] Done -> dist/index.html, dist/app.js & dist/server.mjs');

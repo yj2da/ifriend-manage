@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "start": "node server/index.ts",
-    "dev": "node scripts/build.mjs && node server/index.ts"
+    "start": "node dist/server.mjs",
+    "dev": "node scripts/build.mjs && node dist/server.mjs"
   },
   "dependencies": {
     "cors": "^2.8.5",
