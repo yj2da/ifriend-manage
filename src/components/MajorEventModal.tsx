@@ -308,27 +308,27 @@ export const MajorEventModal: React.FC<MajorEventModalProps> = ({
                             ))}
                           </select>
                         </div>
-                        <div className="mt-2 grid grid-cols-2 gap-2">
-                          <div>
-                            <div className="mb-0.5 text-[10px] text-slate-400">초안일</div>
+                        <div className="mt-2 space-y-1.5 border-t border-slate-100 pt-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="shrink-0 text-[11px] font-semibold text-slate-400">초안일</span>
                             <input
                               type="date"
                               value={t.draftDate || ''}
                               onChange={(e) =>
                                 updatePreviewTask(idx, { draftDate: e.target.value || undefined })
                               }
-                              className="w-full rounded-lg border border-slate-200 px-2 py-1 text-xs"
+                              className="w-40 min-w-0 rounded-lg border border-slate-200 bg-slate-50/70 px-2 py-1 text-xs"
                             />
                           </div>
-                          <div>
-                            <div className="mb-0.5 text-[10px] text-slate-400">최종/제출일</div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="shrink-0 text-[11px] font-semibold text-slate-400">최종/제출일</span>
                             <input
                               type="date"
                               value={t.finalDate || ''}
                               onChange={(e) =>
                                 updatePreviewTask(idx, { finalDate: e.target.value || undefined })
                               }
-                              className="w-full rounded-lg border border-slate-200 px-2 py-1 text-xs"
+                              className="w-40 min-w-0 rounded-lg border border-slate-200 bg-slate-50/70 px-2 py-1 text-xs"
                             />
                           </div>
                         </div>

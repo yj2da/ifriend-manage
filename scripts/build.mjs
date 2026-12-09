@@ -52,9 +52,18 @@ const html = `<!doctype html>
       body {
         font-family: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, system-ui, Roboto, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif;
       }
+      input[type="date"] {
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+      }
       @media (max-width: 767px) {
-        input[type="text"], input[type="password"], input[type="date"], textarea {
+        input[type="text"], input[type="password"], textarea {
           font-size: 16px;
+        }
+        input[type="date"] {
+          font-size: 13px;
+          height: 34px;
         }
       }
       .safe-bottom {
