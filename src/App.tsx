@@ -89,6 +89,7 @@ export function App() {
   const [selectedDept, setSelectedDept] = useState<DeptId>('all');
   const [deptExpanded, setDeptExpanded] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<'both' | 'calendar' | 'list'>('both');
+  const [taskListScope, setTaskListScope] = useState<'all' | 'remaining'>('all');
   const [onlyMyTasks, setOnlyMyTasks] = useState<boolean>(true);
   const [mobileTab, setMobileTab] = useState<'calendar' | 'list'>('calendar');
   const [isSmallScreen, setIsSmallScreen] = useState<boolean>(() =>
@@ -248,13 +249,34 @@ export function App() {
     return getTasksForMonth(displayTermTasks, activeTerm.year, selectedMonth, termMajorEvents);
   }, [displayTermTasks, activeTerm, selectedMonth, termMajorEvents]);
 
+  const todayStr = state?.serverToday || new Date().toISOString().slice(0, 10);
+
+  const remainingMonthTasks = useMemo(() => {
+    return monthTasks.filter((t) => {
+      const latestDate = t.uploadDate || t.finalDate || t.draftDate;
+      if (!latestDate) return true;
+      return latestDate >= todayStr;
+    });
+  }, [monthTasks, todayStr]);
+
+  const filteredMonthTasks =
+    taskListScope === 'remaining' ? remainingMonthTasks : monthTasks;
+
   const monthFeedbackItems = useMemo(() => {
     if (!activeTerm) return [];
     const prefix = `${activeTerm.year}-${String(selectedMonth).padStart(2, '0')}-`;
     return termTasks
-      .filter((t) => t.feedbackType !== 'none' && t.draftDate && t.draftDate.startsWith(prefix))
+      .filter((t) => {
+        if (t.feedbackType === 'none' || !t.draftDate || !t.draftDate.startsWith(prefix)) {
+          return false;
+        }
+        if (taskListScope === 'remaining') {
+          return t.draftDate >= todayStr;
+        }
+        return true;
+      })
       .sort((a, b) => (a.draftDate || '').localeCompare(b.draftDate || ''));
-  }, [termTasks, activeTerm, selectedMonth]);
+  }, [termTasks, activeTerm, selectedMonth, taskListScope, todayStr]);
 
   const monthMajorEvents = useMemo(() => {
     if (!activeTerm) return [];
@@ -980,12 +1002,43 @@ export function App() {
                   onAddTaskOnDate={isMemberOnly ? undefined : (d) => openTaskCreate(d)}
                 />
               ) : (
-                <div className="space-y-4">
+                <div className="space-y-3">
+                  {/* Mobile Remaining vs All Toggle */}
+                  <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-white px-3 py-2">
+                    <span className="text-xs font-bold text-slate-700">
+                      {selectedMonth}월 업무표
+                    </span>
+                    <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setTaskListScope('all')}
+                        className={`rounded-md px-2.5 py-1 transition ${
+                          taskListScope === 'all'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        전체 ({monthTasks.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTaskListScope('remaining')}
+                        className={`rounded-md px-2.5 py-1 transition ${
+                          taskListScope === 'remaining'
+                            ? 'bg-white text-blue-700 shadow-xs'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        남은 일정 ({remainingMonthTasks.length})
+                      </button>
+                    </div>
+                  </div>
+
                   {deptsToShowInList.map((dept) => (
                     <MobileTaskCardList
                       key={dept}
                       department={dept}
-                      tasks={monthTasks}
+                      tasks={filteredMonthTasks}
                       canDirectEdit={isPresident}
                       canRequestEdit={
                         !isPresident &&
@@ -1613,13 +1666,42 @@ export function App() {
                 {/* Full-Width Single-Column Task List View */}
                 {(viewMode === 'both' || viewMode === 'list') && (
                   <section className="space-y-5">
-                    <div className="flex items-baseline justify-between border-b border-slate-200/80 pb-3">
-                      <h2 className="text-base font-bold tracking-tight text-slate-900">
-                        {selectedMonth}월 부서별 업무 리스트
-                      </h2>
-                      <span className="text-xs font-medium text-slate-400 tabular-nums">
-                        총 {monthTasks.length}건
-                      </span>
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 pb-3">
+                      <div className="flex items-baseline gap-2.5">
+                        <h2 className="text-base font-bold tracking-tight text-slate-900">
+                          {selectedMonth}월 부서별 업무 리스트
+                        </h2>
+                        <span className="text-xs font-medium text-slate-400 tabular-nums">
+                          {taskListScope === 'remaining'
+                            ? `남은 일정 ${filteredMonthTasks.length}건 / 전체 ${monthTasks.length}건`
+                            : `총 ${monthTasks.length}건`}
+                        </span>
+                      </div>
+
+                      <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs font-semibold">
+                        <button
+                          type="button"
+                          onClick={() => setTaskListScope('all')}
+                          className={`rounded-md px-3 py-1.5 transition ${
+                            taskListScope === 'all'
+                              ? 'bg-white text-slate-900 shadow-xs'
+                              : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          전체 보기 ({monthTasks.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTaskListScope('remaining')}
+                          className={`rounded-md px-3 py-1.5 transition ${
+                            taskListScope === 'remaining'
+                              ? 'bg-white text-blue-700 shadow-xs'
+                              : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          남은 일정만 ({remainingMonthTasks.length})
+                        </button>
+                      </div>
                     </div>
                     <div className="space-y-6">
                       {/* 전원 공통 피드백 일정 카드 (어느 부서 탭에서도 항상 고정 표시) */}
@@ -1697,7 +1779,7 @@ export function App() {
                         <TaskListTable
                           key={dept}
                           department={dept}
-                          tasks={monthTasks}
+                          tasks={filteredMonthTasks}
                           canDirectEdit={isPresident}
                           canRequestEdit={
                             !isPresident &&
