@@ -128,7 +128,7 @@ export const MajorEventModal: React.FC<MajorEventModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+      <div className="flex max-h-[88dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-200/80 bg-white px-6 py-4">
           <div className="flex items-center gap-2.5">
             <CalendarPlus className="h-5 w-5 text-slate-700" />
@@ -264,8 +264,82 @@ export const MajorEventModal: React.FC<MajorEventModalProps> = ({
                   </span>
                 </div>
 
-                <div className="overflow-x-auto rounded-xl border border-slate-200">
-                  <table className="w-full border-collapse text-left text-xs">
+                {/* Mobile Card List (No vertical text wrap on phones!) */}
+                <div className="space-y-2 sm:hidden">
+                  {previewTasks.map((t, idx) => {
+                    const deptMeta = DEPT_META[t.department];
+                    const deptMembers = members.filter((m) => m.department === t.department);
+                    return (
+                      <div
+                        key={`m-${t.department}-${t.title}-${idx}`}
+                        className={`rounded-xl border p-3 text-xs ${
+                          t._included ? 'border-slate-200 bg-white' : 'border-slate-100 bg-slate-50 opacity-50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => updatePreviewTask(idx, { _included: !t._included })}
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                          >
+                            {t._included ? (
+                              <CheckSquare className="h-4 w-4 shrink-0 text-blue-600" />
+                            ) : (
+                              <Square className="h-4 w-4 shrink-0 text-slate-400" />
+                            )}
+                            <span
+                              className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${deptMeta.badgeBg} ${deptMeta.badgeText}`}
+                            >
+                              {deptMeta.shortName}
+                            </span>
+                            <span className="truncate font-bold text-slate-900">{t.title}</span>
+                          </button>
+                          <select
+                            value={t.assignee}
+                            onChange={(e) => updatePreviewTask(idx, { assignee: e.target.value })}
+                            className="shrink-0 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs"
+                          >
+                            <option value="미배정">미배정</option>
+                            <option value="전원">전원</option>
+                            {deptMembers.map((m) => (
+                              <option key={m.id} value={m.name}>
+                                {m.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="mt-2 grid grid-cols-2 gap-2">
+                          <div>
+                            <div className="mb-0.5 text-[10px] text-slate-400">초안일</div>
+                            <input
+                              type="date"
+                              value={t.draftDate || ''}
+                              onChange={(e) =>
+                                updatePreviewTask(idx, { draftDate: e.target.value || undefined })
+                              }
+                              className="w-full rounded-lg border border-slate-200 px-2 py-1 text-xs"
+                            />
+                          </div>
+                          <div>
+                            <div className="mb-0.5 text-[10px] text-slate-400">최종/제출일</div>
+                            <input
+                              type="date"
+                              value={t.finalDate || ''}
+                              onChange={(e) =>
+                                updatePreviewTask(idx, { finalDate: e.target.value || undefined })
+                              }
+                              className="w-full rounded-lg border border-slate-200 px-2 py-1 text-xs"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Table */}
+                <div className="hidden overflow-x-auto rounded-xl border border-slate-200 sm:block">
+                  <table className="w-full min-w-[640px] border-collapse text-left text-xs">
                     <thead className="bg-slate-100 text-slate-700">
                       <tr>
                         <th className="px-2 py-2 text-center">포함</th>

@@ -252,8 +252,8 @@ export const SemesterRecommendModal: React.FC<SemesterRecommendModalProps> = ({
 
             {/* Desktop Table */}
             <div className="hidden overflow-x-auto rounded-xl border border-slate-200 sm:block">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead className="border-b border-slate-200 bg-slate-50 text-slate-500">
+              <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 whitespace-nowrap">
                   <tr>
                     <th className="px-2.5 py-2 text-center">채택</th>
                     <th className="px-2.5 py-2">부서</th>
