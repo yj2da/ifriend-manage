@@ -684,12 +684,9 @@ export function App() {
                   <h2 className="mt-4 text-xl font-extrabold text-slate-900">
                     28기 1학기 (1~6월)
                   </h2>
-                  <p className="mt-2 text-xs leading-relaxed text-slate-500">
-                    1월 회장단 초기 세팅(신입 임원 모집·면접·OT)부터 2~6월 26기 회의록 기반 추천 일정을 월별로 채택하며 시작합니다.
-                  </p>
                 </div>
                 <div className="mt-6 inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 group-hover:gap-2.5 transition-all">
-                  <span>28기 회장단 세팅 시작하기</span>
+                  <span>28기 일정 바로 보기</span>
                   <ArrowRight className="h-4 w-4" />
                 </div>
               </button>
@@ -712,9 +709,6 @@ export function App() {
                   <h2 className="mt-4 text-xl font-extrabold text-slate-900">
                     27기 2학기 (8~12월)
                   </h2>
-                  <p className="mt-2 text-xs leading-relaxed text-slate-500">
-                    실제 27기 8~12월 업무 달력 및 부서별 업무 기록입니다. 회장단 로그인 후 열람할 수 있습니다.
-                  </p>
                 </div>
                 <div className="mt-6 inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 group-hover:text-slate-900 group-hover:gap-2.5 transition-all">
                   <span>회장단 로그인 후 열람</span>
