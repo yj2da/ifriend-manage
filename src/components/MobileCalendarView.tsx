@@ -115,18 +115,18 @@ export const MobileCalendarView: React.FC<MobileCalendarViewProps> = ({
   return (
     <div className="space-y-3">
       {/* Sub-mode switch: Dot Calendar vs Full Month Timeline */}
-      <div className="flex items-center justify-between px-0.5">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+        <div className="flex min-w-0 items-center gap-2">
           <span
-            className="h-3.5 w-1.5 rounded-full"
+            className="h-3.5 w-1.5 shrink-0 rounded-full"
             style={{ backgroundColor: meta.accentHex }}
           />
-          <h2 className="text-sm font-extrabold text-slate-900">
+          <h2 className="truncate text-sm font-extrabold text-slate-900">
             {year}년 {month}월 · {meta.name}
           </h2>
         </div>
 
-        <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-[11px] font-bold">
+        <div className="inline-flex shrink-0 rounded-xl bg-slate-200/70 p-0.5 text-[11px] font-bold">
           <button
             type="button"
             onClick={() => setSubMode('calendar')}

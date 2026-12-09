@@ -34,7 +34,7 @@ const html = `<!doctype html>
 <html lang="ko">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>아이프렌드 업무일정 관리 (i-Friend Scheduler)</title>
     <link
       rel="stylesheet"
@@ -44,8 +44,21 @@ const html = `<!doctype html>
     />
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
     <style>
+      html, body {
+        max-width: 100%;
+        overflow-x: hidden;
+        -webkit-text-size-adjust: 100%;
+      }
       body {
         font-family: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, system-ui, Roboto, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif;
+      }
+      @media (max-width: 767px) {
+        input[type="text"], input[type="password"], input[type="date"], textarea {
+          font-size: 16px;
+        }
+      }
+      .safe-bottom {
+        padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
       }
       .print-only {
         display: none;

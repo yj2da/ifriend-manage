@@ -59,8 +59,8 @@ export const SemesterRecommendModal: React.FC<SemesterRecommendModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-3 sm:p-4 backdrop-blur-xs">
-      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-2.5 sm:p-4 backdrop-blur-xs">
+      <div className="flex max-h-[88dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         {/* Clean Light Header */}
         <div className="flex items-start justify-between border-b border-slate-100 bg-white px-5 py-4 sm:px-7 sm:py-5">
           <div>
@@ -162,7 +162,96 @@ export const SemesterRecommendModal: React.FC<SemesterRecommendModalProps> = ({
               </button>
             </div>
 
-            <div className="overflow-x-auto rounded-xl border border-slate-200">
+            {/* Mobile Card List (No cramped 7-column table on phones!) */}
+            <div className="space-y-2 sm:hidden">
+              {tasks.map((t, idx) => {
+                const meta = DEPT_META[t.department];
+                return (
+                  <div
+                    key={`m-${t.department}-${t.eventName}-${t.title}-${idx}`}
+                    className={`rounded-xl border p-3 text-xs transition ${
+                      t._checked
+                        ? 'border-slate-200 bg-white'
+                        : 'border-slate-100 bg-slate-50/60 opacity-45'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTasks((prev) =>
+                            prev.map((x, i) =>
+                              i === idx ? { ...x, _checked: !x._checked } : x
+                            )
+                          )
+                        }
+                        className="flex min-w-0 flex-1 items-start gap-2 text-left"
+                      >
+                        {t._checked ? (
+                          <CheckSquare className="mt-0.5 h-4 w-4 shrink-0 text-slate-900" />
+                        ) : (
+                          <Square className="mt-0.5 h-4 w-4 shrink-0 text-slate-300" />
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${meta.badgeBg} ${meta.badgeText}`}
+                            >
+                              {meta.shortName}
+                            </span>
+                            <span className="truncate text-[11px] font-medium text-slate-500">
+                              {t.eventName}
+                            </span>
+                          </div>
+                          <div className="mt-1 break-words font-bold text-slate-900">
+                            {t.title}
+                          </div>
+                        </div>
+                      </button>
+                      <span className="shrink-0 rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600">
+                        미배정
+                      </span>
+                    </div>
+
+                    <div className="mt-2.5 grid grid-cols-2 gap-2">
+                      <div>
+                        <div className="mb-0.5 text-[10px] font-semibold text-slate-400">초안일</div>
+                        <input
+                          type="date"
+                          value={t.draftDate || ''}
+                          onChange={(e) =>
+                            setTasks((prev) =>
+                              prev.map((x, i) =>
+                                i === idx ? { ...x, draftDate: e.target.value || undefined } : x
+                              )
+                            )
+                          }
+                          className="w-full rounded-lg border border-slate-200 px-2 py-1 text-xs tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <div className="mb-0.5 text-[10px] font-semibold text-slate-400">최종/제출일</div>
+                        <input
+                          type="date"
+                          value={t.finalDate || ''}
+                          onChange={(e) =>
+                            setTasks((prev) =>
+                              prev.map((x, i) =>
+                                i === idx ? { ...x, finalDate: e.target.value || undefined } : x
+                              )
+                            )
+                          }
+                          className="w-full rounded-lg border border-slate-200 px-2 py-1 text-xs tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden overflow-x-auto rounded-xl border border-slate-200 sm:block">
               <table className="w-full border-collapse text-left text-xs">
                 <thead className="border-b border-slate-200 bg-slate-50 text-slate-500">
                   <tr>

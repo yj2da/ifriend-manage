@@ -72,10 +72,10 @@ export const MobileTaskCardList: React.FC<MobileTaskCardListProps> = ({
               {group.items.map((t) => (
                 <div key={t.id} className="p-3.5">
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-bold text-slate-900">{t.title}</div>
+                    <div className="min-w-0 flex-1">
+                      <div className="break-words text-xs font-bold text-slate-900">{t.title}</div>
                       {t.memo && (
-                        <div className="mt-0.5 text-[11px] text-slate-500">{t.memo}</div>
+                        <div className="mt-0.5 break-words text-[11px] text-slate-500">{t.memo}</div>
                       )}
                     </div>
                     <span

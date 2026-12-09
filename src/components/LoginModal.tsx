@@ -73,7 +73,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ open, members, onClose, 
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="max-h-[82vh] space-y-4 overflow-y-auto p-6">
+        <form onSubmit={handleSubmit} className="max-h-[78dvh] space-y-4 overflow-y-auto p-5 sm:p-6">
           <div>
             <label className="mb-1.5 block text-xs font-bold text-slate-700">역할 선택</label>
             <div className="grid grid-cols-1 gap-1.5">

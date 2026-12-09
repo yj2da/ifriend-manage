@@ -180,7 +180,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+      <div className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         {/* Clean Light Header */}
         <div className="flex items-start justify-between border-b border-slate-100 bg-white px-4 py-4 sm:px-7 sm:py-5">
           <div>

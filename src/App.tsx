@@ -711,19 +711,24 @@ export function App() {
           >
             {/* Mobile Sticky Top Header */}
             <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 px-3 py-2.5 backdrop-blur-md">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-amber-400">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowTermGate(true)}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-amber-400"
+                    title="기수 선택 화면으로"
+                  >
                     <Calendar className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0">
+                  </button>
+                  <div className="min-w-0 flex-1">
                     <div className="truncate text-xs font-bold leading-tight text-slate-900">
-                      아이프렌드 일정
+                      아이프렌드
                     </div>
                     <select
                       value={activeTerm.id}
                       onChange={(e) => handleSwitchTerm(e.target.value)}
-                      className="mt-0.5 max-w-[130px] truncate rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700"
+                      className="mt-0.5 max-w-full truncate rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700"
                     >
                       {state.terms.map((t) => (
                         <option key={t.id} value={t.id}>
@@ -762,7 +767,7 @@ export function App() {
                     <button
                       type="button"
                       onClick={handleLogout}
-                      className="inline-flex max-w-[96px] items-center gap-1 rounded-lg bg-slate-100 px-2 py-1.5 text-[11px] font-semibold text-slate-800"
+                      className="inline-flex max-w-[84px] items-center gap-1 rounded-lg bg-slate-100 px-2 py-1.5 text-[11px] font-semibold text-slate-800"
                       title="로그아웃"
                     >
                       <span className="truncate">{session.memberName || session.label}</span>
@@ -781,11 +786,12 @@ export function App() {
                 </div>
               </div>
 
-              {/* Mobile Month Pills */}
+              {/* Mobile Month Pills — Single Compact Row */}
               <div
-                className={`mt-2.5 grid gap-1 rounded-xl bg-slate-100 p-1 ${
-                  activeTerm.months.length > 4 ? 'grid-cols-3' : 'grid-cols-4'
-                }`}
+                className="mt-2 grid gap-1 rounded-xl bg-slate-100 p-1"
+                style={{
+                  gridTemplateColumns: `repeat(${activeTerm.months.length}, minmax(0, 1fr))`,
+                }}
               >
                 {activeTerm.months.map((m) => (
                   <button
@@ -992,7 +998,7 @@ export function App() {
 
             {/* Mobile Fixed Bottom Navigation Bar */}
             <nav
-              className={`fixed bottom-0 z-30 border-t border-slate-200 bg-white/95 px-2 py-1.5 backdrop-blur-md ${
+              className={`safe-bottom fixed bottom-0 z-30 border-t border-slate-200 bg-white/95 px-2 pt-1.5 backdrop-blur-md ${
                 !isSmallScreen
                   ? 'left-1/2 w-full max-w-[420px] -translate-x-1/2'
                   : 'inset-x-0'
