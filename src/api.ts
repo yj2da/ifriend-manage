@@ -1,0 +1,193 @@
+import type {
+  AppDatabase,
+  ChangeRequest,
+  EditWindow,
+  MajorEvent,
+  Member,
+  RecommendationRule,
+  RoleConfig,
+  RoleId,
+  TaskItem,
+  Term,
+} from '../shared/types';
+
+export interface AuthSession {
+  role: RoleId;
+  label: string;
+  department: RoleConfig['department'];
+  pin: string;
+  memberName?: string;
+  memberDepartment?: RoleConfig['department'];
+}
+
+export interface ServerState extends AppDatabase {
+  serverToday: string;
+}
+
+async function request<T>(
+  url: string,
+  options: RequestInit = {},
+  session?: AuthSession | null
+): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string> | undefined),
+  };
+  if (session) {
+    headers['x-role'] = session.role;
+    headers['x-pin'] = session.pin;
+  }
+  const res = await fetch(url, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error((data as { error?: string }).error || `요청 실패 (${res.status})`);
+  }
+  return data as T;
+}
+
+export const api = {
+  getState: (session?: AuthSession | null) =>
+    request<ServerState>('/api/state', {}, session),
+
+  login: (role: RoleId, pin: string) =>
+    request<AuthSession>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ role, pin }),
+    }),
+
+  createTerm: (
+    payload: { name: string; year: number; semester: 1 | 2 },
+    session: AuthSession
+  ) =>
+    request<Term>(
+      '/api/terms',
+      { method: 'POST', body: JSON.stringify(payload) },
+      session
+    ),
+
+  setActiveTerm: (termId: string, session?: AuthSession | null) =>
+    request<{ activeTermId: string }>(
+      '/api/terms/active',
+      { method: 'PUT', body: JSON.stringify({ termId }) },
+      session
+    ),
+
+  createMajorEvent: (
+    event: Omit<MajorEvent, 'id'>,
+    recommendedTasks: Omit<TaskItem, 'id'>[],
+    session: AuthSession
+  ) =>
+    request<{ event: MajorEvent; tasks: TaskItem[] }>(
+      '/api/major-events',
+      { method: 'POST', body: JSON.stringify({ event, recommendedTasks }) },
+      session
+    ),
+
+  adoptMonthBundle: (
+    termId: string,
+    events: Omit<MajorEvent, 'id' | 'termId'>[],
+    tasks: Omit<TaskItem, 'id' | 'termId'>[],
+    session: AuthSession
+  ) =>
+    request<{ events: MajorEvent[]; tasks: TaskItem[] }>(
+      '/api/adopt-month-bundle',
+      { method: 'POST', body: JSON.stringify({ termId, events, tasks }) },
+      session
+    ),
+
+  deleteMajorEvent: (id: string, deleteTasks: boolean, session: AuthSession) =>
+    request<{ ok: boolean }>(
+      `/api/major-events/${id}?deleteTasks=${deleteTasks ? 'true' : 'false'}`,
+      { method: 'DELETE' },
+      session
+    ),
+
+  createTask: (task: Omit<TaskItem, 'id'>, session: AuthSession) =>
+    request<TaskItem>(
+      '/api/tasks',
+      { method: 'POST', body: JSON.stringify(task) },
+      session
+    ),
+
+  updateTask: (id: string, patch: Partial<TaskItem>, session: AuthSession) =>
+    request<TaskItem>(
+      `/api/tasks/${id}`,
+      { method: 'PUT', body: JSON.stringify(patch) },
+      session
+    ),
+
+  deleteTask: (id: string, session: AuthSession) =>
+    request<{ ok: boolean }>(
+      `/api/tasks/${id}`,
+      { method: 'DELETE' },
+      session
+    ),
+
+  saveEditWindow: (win: EditWindow, session: AuthSession) =>
+    request<EditWindow>(
+      '/api/edit-windows',
+      { method: 'PUT', body: JSON.stringify(win) },
+      session
+    ),
+
+  submitChangeRequest: (
+    payload: {
+      termId: string;
+      department: ChangeRequest['department'];
+      action: ChangeRequest['action'];
+      targetTaskId?: string;
+      proposedData?: Partial<TaskItem>;
+      reason: string;
+      windowKey: string;
+    },
+    session: AuthSession
+  ) =>
+    request<ChangeRequest>(
+      '/api/change-requests',
+      { method: 'POST', body: JSON.stringify(payload) },
+      session
+    ),
+
+  reviewChangeRequest: (
+    id: string,
+    decision: 'approved' | 'rejected',
+    reviewNote: string,
+    session: AuthSession
+  ) =>
+    request<ChangeRequest>(
+      `/api/change-requests/${id}/review`,
+      { method: 'POST', body: JSON.stringify({ decision, reviewNote }) },
+      session
+    ),
+
+  addMember: (member: Omit<Member, 'id'>, session: AuthSession) =>
+    request<Member>(
+      '/api/members',
+      { method: 'POST', body: JSON.stringify(member) },
+      session
+    ),
+
+  deleteMember: (id: string, session: AuthSession) =>
+    request<{ ok: boolean }>(
+      `/api/members/${id}`,
+      { method: 'DELETE' },
+      session
+    ),
+
+  saveRules: (rules: RecommendationRule[], session: AuthSession) =>
+    request<RecommendationRule[]>(
+      '/api/rules',
+      { method: 'PUT', body: JSON.stringify({ rules }) },
+      session
+    ),
+
+  saveRoles: (roles: RoleConfig[], session: AuthSession) =>
+    request<RoleConfig[]>(
+      '/api/roles',
+      { method: 'PUT', body: JSON.stringify({ roles }) },
+      session
+    ),
+
+  resetSeed: (session: AuthSession) =>
+    request<AppDatabase>('/api/reset-seed', { method: 'POST' }, session),
+};
