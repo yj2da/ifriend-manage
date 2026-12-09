@@ -4,7 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { loadDb, saveDb, resetDbToSeed } from './db.ts';
+import { initDb, loadDb, saveDb, resetDbToSeed, getStorageMode } from './db.ts';
 import type {
   ChangeRequest,
   EditWindow,
@@ -56,7 +56,7 @@ function requirePresident(req: express.Request, res: express.Response): RoleConf
 
 // === Health & Bootstrap ===
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, today: getTodayStr() });
+  res.json({ ok: true, today: getTodayStr(), storage: getStorageMode() });
 });
 
 app.get('/api/roles-public', (_req, res) => {
@@ -495,6 +495,7 @@ if (fs.existsSync(distDir)) {
 }
 
 const PORT = Number(process.env.PORT) || 3001;
+await initDb();
 app.listen(PORT, () => {
-  console.log(`[i-Friend Scheduler] Server listening on http://localhost:${PORT}`);
+  console.log(`[i-Friend Scheduler] Server listening on http://localhost:${PORT} (storage: ${getStorageMode()})`);
 });
