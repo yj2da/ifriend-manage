@@ -431,9 +431,15 @@ export function App() {
   const handleLogout = () => {
     setSession(null);
     localStorage.removeItem(SESSION_STORAGE_KEY);
+    try {
+      sessionStorage.removeItem(TERM_GATE_KEY);
+    } catch {
+      // ignore
+    }
     if (selectedDept === 'president') {
       setSelectedDept('all');
     }
+    setShowTermGate(true);
   };
 
   const handleSwitchTerm = async (termId: string) => {
@@ -597,7 +603,7 @@ export function App() {
     );
   }
 
-  if (showTermGate) {
+  if (showTermGate || !session) {
     const term28 = state.terms.find((t) => t.id === '28-1');
     const term27 = state.terms.find((t) => t.id === '27-2');
     return (

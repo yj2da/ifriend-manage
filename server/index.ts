@@ -88,8 +88,32 @@ app.post('/api/auth/login', (req, res) => {
 
 app.get('/api/state', (req, res) => {
   const auth = getRoleFromHeader(req);
-  const isPres = auth?.role === 'president';
   const db = loadDb();
+
+  // Unauthenticated callers only receive public term list & non-president member names for login dropdown
+  if (!auth) {
+    res.json({
+      terms: db.terms,
+      activeTermId: db.activeTermId,
+      roles: db.roles.map((r) => ({
+        role: r.role,
+        label: r.label,
+        department: r.department,
+        pin: '',
+      })),
+      initialPinSetupDone: db.initialPinSetupDone,
+      members: db.members.filter((m) => m.department !== 'president'),
+      majorEvents: [],
+      tasks: [],
+      rules: [],
+      editWindows: [],
+      changeRequests: [],
+      serverToday: getTodayStr(),
+    });
+    return;
+  }
+
+  const isPres = auth.role === 'president';
   res.json({
     ...db,
     // Hide president-only events, tasks, and president members from non-presidents
