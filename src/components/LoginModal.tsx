@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Lock, X, ShieldCheck, User } from 'lucide-react';
 import { DEPT_META, type Member, type RoleId } from '../../shared/types';
 import { api, type AuthSession } from '../api';
@@ -6,6 +6,8 @@ import { api, type AuthSession } from '../api';
 interface LoginModalProps {
   open: boolean;
   members: Member[];
+  presidentOnly?: boolean;
+  notice?: string;
   onClose: () => void;
   onSuccess: (session: AuthSession) => void;
 }
@@ -20,15 +22,32 @@ const ROLE_LIST: { role: RoleId; label: string }[] = [
   { role: 'member', label: '부원 (일정 열람 전용)' },
 ];
 
-export const LoginModal: React.FC<LoginModalProps> = ({ open, members, onClose, onSuccess }) => {
+export const LoginModal: React.FC<LoginModalProps> = ({
+  open,
+  members,
+  presidentOnly = false,
+  notice,
+  onClose,
+  onSuccess,
+}) => {
   const [role, setRole] = useState<RoleId>('president');
   const [selectedMemberId, setSelectedMemberId] = useState<string>('');
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
+  useEffect(() => {
+    if (open && presidentOnly) {
+      setRole('president');
+      setError('');
+    }
+  }, [open, presidentOnly]);
+
   if (!open) return null;
 
+  const visibleRoles = presidentOnly
+    ? ROLE_LIST.filter((r) => r.role === 'president')
+    : ROLE_LIST;
   const selectableMembers = members.filter((m) => m.department !== 'president');
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -74,10 +93,15 @@ export const LoginModal: React.FC<LoginModalProps> = ({ open, members, onClose, 
         </div>
 
         <form onSubmit={handleSubmit} className="max-h-[78dvh] space-y-4 overflow-y-auto p-5 sm:p-6">
+          {notice && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-900">
+              {notice}
+            </div>
+          )}
           <div>
             <label className="mb-1.5 block text-xs font-bold text-slate-700">역할 선택</label>
             <div className="grid grid-cols-1 gap-1.5">
-              {ROLE_LIST.map((r) => (
+              {visibleRoles.map((r) => (
                 <button
                   key={r.role}
                   type="button"

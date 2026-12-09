@@ -103,7 +103,7 @@ const html = `<!doctype html>
   </head>
   <body class="bg-slate-50 text-slate-900 antialiased">
     <div id="root"></div>
-    <script type="module" src="/app.js"></script>
+    <script type="module" src="/app.js?v=${Date.now()}"></script>
   </body>
 </html>
 `;

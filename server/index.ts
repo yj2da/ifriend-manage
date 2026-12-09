@@ -28,12 +28,10 @@ function uid(prefix: string): string {
   return `${prefix}-${crypto.randomBytes(4).toString('hex')}`;
 }
 
+const PRESIDENT_ONLY_TERM_IDS = new Set(['27-2']);
+
 function getTodayStr(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date());
 }
 
 function getRoleFromHeader(req: express.Request): RoleConfig | null {
@@ -102,7 +100,9 @@ app.get('/api/state', (req, res) => {
         pin: '',
       })),
       initialPinSetupDone: db.initialPinSetupDone,
-      members: db.members.filter((m) => m.department !== 'president'),
+      members: db.members.filter(
+        (m) => m.department !== 'president' && !PRESIDENT_ONLY_TERM_IDS.has(m.termId)
+      ),
       majorEvents: [],
       tasks: [],
       rules: [],
@@ -114,18 +114,43 @@ app.get('/api/state', (req, res) => {
   }
 
   const isPres = auth.role === 'president';
+  const visibleTerms = isPres
+    ? db.terms
+    : db.terms.filter((t) => !PRESIDENT_ONLY_TERM_IDS.has(t.id));
+  const safeActiveTermId =
+    !isPres && PRESIDENT_ONLY_TERM_IDS.has(db.activeTermId)
+      ? visibleTerms[0]?.id || '28-1'
+      : db.activeTermId;
+
   res.json({
     ...db,
-    // Hide president-only events, tasks, and president members from non-presidents
+    terms: visibleTerms,
+    activeTermId: safeActiveTermId,
+    // Hide president-only terms, events, tasks, and president members from non-presidents
     majorEvents: isPres
       ? db.majorEvents
-      : db.majorEvents.filter((e) => !e.presidentOnly),
+      : db.majorEvents.filter(
+          (e) => !e.presidentOnly && !PRESIDENT_ONLY_TERM_IDS.has(e.termId)
+        ),
     tasks: isPres
       ? db.tasks
-      : db.tasks.filter((t) => !t.presidentOnly && t.department !== 'president'),
+      : db.tasks.filter(
+          (t) =>
+            !t.presidentOnly &&
+            t.department !== 'president' &&
+            !PRESIDENT_ONLY_TERM_IDS.has(t.termId)
+        ),
     members: isPres
       ? db.members
-      : db.members.filter((m) => m.department !== 'president'),
+      : db.members.filter(
+          (m) => m.department !== 'president' && !PRESIDENT_ONLY_TERM_IDS.has(m.termId)
+        ),
+    editWindows: isPres
+      ? db.editWindows
+      : db.editWindows.filter((w) => !PRESIDENT_ONLY_TERM_IDS.has(w.key.split('_')[0])),
+    changeRequests: isPres
+      ? db.changeRequests
+      : db.changeRequests.filter((r) => !PRESIDENT_ONLY_TERM_IDS.has(r.termId)),
     // Only expose PINs to president
     roles: db.roles.map((r) =>
       isPres
@@ -163,7 +188,16 @@ app.post('/api/terms', (req, res) => {
 });
 
 app.put('/api/terms/active', (req, res) => {
+  const auth = getRoleFromHeader(req);
+  if (!auth) {
+    res.status(401).json({ error: '로그인이 필요합니다.' });
+    return;
+  }
   const { termId } = req.body as { termId: string };
+  if (PRESIDENT_ONLY_TERM_IDS.has(termId) && auth.role !== 'president') {
+    res.status(403).json({ error: '27기 기록은 회장단만 확인할 수 있습니다.' });
+    return;
+  }
   const db = loadDb();
   if (!db.terms.some((t) => t.id === termId)) {
     res.status(404).json({ error: '해당 기수/학기를 찾을 수 없습니다.' });
@@ -514,8 +548,17 @@ const distDir = fs.existsSync(path.resolve(__dirname, 'index.html'))
   ? __dirname
   : path.resolve(__dirname, '..', 'dist');
 if (fs.existsSync(distDir)) {
-  app.use(express.static(distDir));
+  app.use(
+    express.static(distDir, {
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('index.html')) {
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        }
+      },
+    })
+  );
   app.get('/{*splat}', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.sendFile(path.join(distDir, 'index.html'));
   });
 }

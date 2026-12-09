@@ -332,15 +332,33 @@ export function App() {
     setSession(auth);
     localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(auth));
 
-    const targetTermId = pendingGateTermId;
-    if (targetTermId) {
+    const requestedTermId = pendingGateTermId;
+    let resolvedTermId = requestedTermId;
+    if (requestedTermId === '27-2' && auth.role !== 'president') {
+      resolvedTermId = '28-1';
+      alert('27기 기록은 회장단만 확인할 수 있어 28기 화면으로 이동합니다.');
+    }
+
+    if (resolvedTermId) {
       setPendingGateTermId(null);
       try {
-        sessionStorage.setItem(TERM_GATE_KEY, targetTermId);
+        await api.setActiveTerm(resolvedTermId, auth);
+      } catch {
+        // ignore if already active or restricted
+      }
+      try {
+        sessionStorage.setItem(TERM_GATE_KEY, resolvedTermId);
       } catch {
         // ignore storage errors
       }
       setShowTermGate(false);
+    }
+
+    const fresh = await api.getState(auth);
+    setState(fresh);
+    const chosen = fresh.terms.find((t) => t.id === (resolvedTermId || fresh.activeTermId));
+    if (resolvedTermId && chosen) {
+      setSelectedMonth(resolvedTermId === '27-2' ? 11 : chosen.months[0] || 1);
     }
 
     if (auth.role === 'member') {
@@ -348,19 +366,18 @@ export function App() {
       if (auth.memberDepartment && auth.memberDepartment !== 'all') {
         setSelectedDept(auth.memberDepartment);
       }
-      await fetchState(auth);
       return;
     }
     if (auth.department !== 'all') {
       setSelectedDept(auth.department);
-      await fetchState(auth);
       return;
     }
     if (auth.role === 'president') {
-      const fresh = await api.getState(auth);
-      setState(fresh);
-      const chosen = fresh.terms.find((t) => t.id === (targetTermId || fresh.activeTermId));
-      const checkMonth = targetTermId ? (targetTermId === '27-2' ? 11 : chosen?.months[0] || 1) : selectedMonth;
+      const checkMonth = resolvedTermId
+        ? resolvedTermId === '27-2'
+          ? 11
+          : chosen?.months[0] || 1
+        : selectedMonth;
       const prefix = chosen ? `${chosen.year}-${String(checkMonth).padStart(2, '0')}-` : '';
       const emptyMonth = chosen
         ? !fresh.majorEvents.some((e) => e.termId === chosen.id && e.date.startsWith(prefix)) &&
@@ -379,6 +396,18 @@ export function App() {
   };
 
   const handleSelectTermFromGate = async (termId: string) => {
+    // 미로그인 상태라면 기수 선택 즉시 로그인 창 먼저 띄우기 (로그인 성공 후 기수 활성화)
+    if (!session) {
+      setPendingGateTermId(termId);
+      setLoginOpen(true);
+      return;
+    }
+
+    if (termId === '27-2' && session.role !== 'president') {
+      alert('27기 기록은 회장단만 확인할 수 있습니다.');
+      return;
+    }
+
     await api.setActiveTerm(termId, session);
     const updated = await api.getState(session);
     setState(updated);
@@ -386,13 +415,6 @@ export function App() {
     const targetMonth = termId === '27-2' ? 11 : chosen?.months[0] || 1;
     setSelectedMonth(targetMonth);
     setSelectedDept('all');
-
-    // 미로그인 상태라면 기수 선택 즉시 로그인 창 먼저 띄우기
-    if (!session) {
-      setPendingGateTermId(termId);
-      setLoginOpen(true);
-      return;
-    }
 
     try {
       sessionStorage.setItem(TERM_GATE_KEY, termId);
@@ -673,8 +695,8 @@ export function App() {
               </button>
             )}
 
-            {/* 27기 Card */}
-            {term27 && (
+            {/* 27기 Card (회장단 전용) */}
+            {term27 && (!session || isPresident) && (
               <button
                 type="button"
                 onClick={() => handleSelectTermFromGate(term27.id)}
@@ -682,8 +704,8 @@ export function App() {
               >
                 <div>
                   <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
-                      기존 운영 데이터
+                    <span className="inline-flex items-center rounded-full bg-slate-900 px-2.5 py-1 text-xs font-bold text-amber-300">
+                      🔒 회장단 전용
                     </span>
                     <span className="text-xs font-semibold text-slate-400">2026년 2학기</span>
                   </div>
@@ -691,11 +713,11 @@ export function App() {
                     27기 2학기 (8~12월)
                   </h2>
                   <p className="mt-2 text-xs leading-relaxed text-slate-500">
-                    실제 27기 8~12월 업무 달력, 부서별 업무 리스트, 담당자 배정 및 부장단 수정 요청 화면을 바로 확인합니다.
+                    실제 27기 8~12월 업무 달력 및 부서별 업무 기록입니다. 회장단 로그인 후 열람할 수 있습니다.
                   </p>
                 </div>
                 <div className="mt-6 inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 group-hover:text-slate-900 group-hover:gap-2.5 transition-all">
-                  <span>27기 일정 바로 보기</span>
+                  <span>회장단 로그인 후 열람</span>
                   <ArrowRight className="h-4 w-4" />
                 </div>
               </button>
@@ -706,6 +728,12 @@ export function App() {
         <LoginModal
           open={loginOpen}
           members={termMembers}
+          presidentOnly={pendingGateTermId === '27-2'}
+          notice={
+            pendingGateTermId === '27-2'
+              ? '27기 기록은 회장단만 확인할 수 있습니다. 회장단 접속코드로 로그인해 주세요.'
+              : undefined
+          }
           onClose={() => {
             setLoginOpen(false);
             setPendingGateTermId(null);
@@ -1034,23 +1062,38 @@ export function App() {
                     </div>
                   </div>
 
-                  {deptsToShowInList.map((dept) => (
-                    <MobileTaskCardList
-                      key={dept}
-                      department={dept}
-                      tasks={filteredMonthTasks}
-                      canDirectEdit={isPresident}
-                      canRequestEdit={
-                        !isPresident &&
-                        Boolean(session) &&
-                        session?.department === dept &&
-                        isEditWindowOpen
-                      }
-                      onEditTask={openTaskEditOrRequest}
-                      onDeleteTask={handleDirectDeleteTask}
-                      onRequestChange={openTaskEditOrRequest}
-                    />
-                  ))}
+                  {taskListScope === 'remaining' && filteredMonthTasks.length === 0 ? (
+                    <div className="rounded-2xl border border-slate-200/80 bg-white px-4 py-8 text-center">
+                      <p className="text-xs font-semibold text-slate-600">
+                        {selectedMonth}월에는 오늘({todayStr}) 이후 남은 일정이 없습니다.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setTaskListScope('all')}
+                        className="mt-3 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-bold text-white"
+                      >
+                        전체 일정 ({monthTasks.length}건) 보기
+                      </button>
+                    </div>
+                  ) : (
+                    deptsToShowInList.map((dept) => (
+                      <MobileTaskCardList
+                        key={dept}
+                        department={dept}
+                        tasks={filteredMonthTasks}
+                        canDirectEdit={isPresident}
+                        canRequestEdit={
+                          !isPresident &&
+                          Boolean(session) &&
+                          session?.department === dept &&
+                          isEditWindowOpen
+                        }
+                        onEditTask={openTaskEditOrRequest}
+                        onDeleteTask={handleDirectDeleteTask}
+                        onRequestChange={openTaskEditOrRequest}
+                      />
+                    ))
+                  )}
                 </div>
               )}
             </main>
@@ -1775,6 +1818,20 @@ export function App() {
                         </div>
                       )}
 
+                      {taskListScope === 'remaining' && filteredMonthTasks.length === 0 && (
+                        <div className="rounded-2xl border border-slate-200/80 bg-white px-6 py-10 text-center">
+                          <p className="text-sm font-semibold text-slate-600">
+                            {selectedMonth}월에는 오늘({todayStr}) 이후 남은 일정이 없습니다.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setTaskListScope('all')}
+                            className="mt-3 rounded-lg bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800"
+                          >
+                            전체 일정 ({monthTasks.length}건) 보기
+                          </button>
+                        </div>
+                      )}
                       {deptsToShowInList.map((dept) => (
                         <TaskListTable
                           key={dept}
