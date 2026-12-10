@@ -30,7 +30,7 @@ interface TaskEditorModalProps {
 }
 
 const INPUT_CLASS =
-  'h-10 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 transition focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 disabled:bg-slate-50 disabled:text-slate-400';
+  'block h-10 w-full min-w-0 max-w-full appearance-none rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 transition focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 disabled:bg-slate-50 disabled:text-slate-400';
 
 const LABEL_CLASS = 'mb-1.5 block text-xs font-semibold text-slate-600';
 
@@ -339,8 +339,8 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
             </section>
 
             {/* Section 2: 1차 초안 & 피드백 */}
-            <section className="rounded-2xl border border-amber-200/80 bg-amber-50/40 p-5">
-              <div className="mb-3.5 flex items-center justify-between">
+            <section className="overflow-hidden rounded-2xl border border-amber-200/80 bg-amber-50/40 p-4 sm:p-5">
+              <div className="mb-3.5 flex flex-wrap items-center justify-between gap-1">
                 <div className="flex items-center gap-2 text-xs font-bold text-amber-900">
                   <Clock className="h-4 w-4 text-amber-600" />
                   1차 초안 & 전원 피드백 (선택)
@@ -351,7 +351,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
               </div>
 
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-                <div>
+                <div className="min-w-0">
                   <label className={LABEL_CLASS}>초안 제출일</label>
                   <input
                     type="date"
@@ -360,7 +360,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
                     className={INPUT_CLASS}
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className={LABEL_CLASS}>초안 마감 시간</label>
                   <input
                     type="text"
@@ -370,7 +370,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
                     className={`${INPUT_CLASS} tabular-nums`}
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className={LABEL_CLASS}>전원 피드백 유형</label>
                   <select
                     value={feedbackType}
@@ -382,7 +382,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
                     <option value="optional">[선택] 자율 피드백</option>
                   </select>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className={LABEL_CLASS}>피드백 마감 시간</label>
                   <input
                     type="text"
@@ -397,14 +397,14 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
             </section>
 
             {/* Section 3: 최종 제출 & 업로드 */}
-            <section className="rounded-2xl border border-slate-200/80 bg-slate-50/50 p-5">
+            <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-slate-50/50 p-4 sm:p-5">
               <div className="mb-3.5 flex items-center gap-2 text-xs font-bold text-slate-700">
                 <Calendar className="h-4 w-4 text-slate-500" />
                 최종 제출 & 업로드 일정
               </div>
 
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-                <div>
+                <div className="min-w-0">
                   <label className={LABEL_CLASS}>최종 / 단일 제출일</label>
                   <input
                     type="date"
@@ -413,7 +413,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
                     className={INPUT_CLASS}
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className={LABEL_CLASS}>제출 마감 시간</label>
                   <input
                     type="text"
@@ -423,7 +423,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
                     className={`${INPUT_CLASS} tabular-nums`}
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className={`${LABEL_CLASS} inline-flex items-center gap-1`}>
                     <Upload className="h-3 w-3 text-emerald-600" />
                     업로드 예정일 (선택)
@@ -435,7 +435,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
                     className={INPUT_CLASS}
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className={LABEL_CLASS}>업로드 채널</label>
                   <input
                     type="text"

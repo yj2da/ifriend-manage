@@ -53,17 +53,22 @@ const html = `<!doctype html>
         font-family: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, system-ui, Roboto, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif;
       }
       input[type="date"] {
-        min-width: 0;
-        max-width: 100%;
+        min-width: 0 !important;
+        max-width: 100% !important;
         box-sizing: border-box;
+        -webkit-appearance: none;
+        appearance: none;
+      }
+      input[type="date"]::-webkit-date-and-time-value {
+        text-align: left;
       }
       @media (max-width: 767px) {
         input[type="text"], input[type="password"], textarea {
           font-size: 16px;
         }
         input[type="date"] {
-          font-size: 13px;
-          height: 34px;
+          font-size: 14px;
+          min-height: 36px;
         }
       }
       .safe-bottom {
