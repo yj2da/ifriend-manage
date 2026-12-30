@@ -1,11 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, CalendarDays, ListFilter } from 'lucide-react';
-import { DEPT_META, type DeptId, type MajorEvent, type Member, type TaskItem } from '../../shared/types';
+import { ChevronRight, Plus } from 'lucide-react';
+import type { DeptId, MajorEvent, Member, TaskItem } from '../../shared/types';
 import { getMonthCalendarDays } from '../../shared/recommender';
 import {
   buildCalendarEntriesForMonth,
+  describeEntry,
+  ENTRY_STYLES,
+  getEntryAction,
+  getEntryKind,
   type CalendarEntry,
 } from '../utils/calendarEntries';
+import { EntryLegend } from './CalendarGrid';
+import { Segmented } from './ui';
 
 interface MobileCalendarViewProps {
   year: number;
@@ -16,43 +22,52 @@ interface MobileCalendarViewProps {
   feedbackSourceTasks?: TaskItem[];
   members: Member[];
   canAddTask: boolean;
+  today: string;
   onSelectTask?: (task: TaskItem) => void;
+  onSelectEvent?: (event: MajorEvent) => void;
   onAddTaskOnDate?: (dateStr: string) => void;
 }
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
-function getDotColor(tone: CalendarEntry['tone']): string {
-  switch (tone) {
-    case 'event':
-      return 'bg-sky-500';
-    case 'meeting':
-      return 'bg-violet-500';
-    case 'exam':
-      return 'bg-rose-500';
-    case 'upload':
-      return 'bg-emerald-500';
-    case 'feedback':
-    default:
-      return 'bg-amber-400';
-  }
+function formatDateHeader(ds: string): string {
+  const dow = WEEKDAYS[new Date(`${ds}T00:00:00`).getDay()];
+  const [, m, d] = ds.split('-');
+  return `${Number(m)}월 ${Number(d)}일 (${dow})`;
 }
 
-function getCardBorder(tone: CalendarEntry['tone']): string {
-  switch (tone) {
-    case 'event':
-      return 'border-l-sky-500 bg-sky-50/50';
-    case 'meeting':
-      return 'border-l-violet-500 bg-violet-50/50';
-    case 'exam':
-      return 'border-l-rose-500 bg-rose-50/60';
-    case 'upload':
-      return 'border-l-emerald-500 bg-emerald-50/50';
-    case 'feedback':
-    default:
-      return 'border-l-amber-400 bg-amber-50/50';
+const EntryCard: React.FC<{
+  entry: CalendarEntry;
+  onSelectTask?: (task: TaskItem) => void;
+  onSelectEvent?: (event: MajorEvent) => void;
+}> = ({ entry, onSelectTask, onSelectEvent }) => {
+  const style = ENTRY_STYLES[getEntryKind(entry)];
+  const { badge, text, sub } = describeEntry(entry);
+  const className = `flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left ${style.pill}`;
+  const body = (
+    <span className="min-w-0 flex-1">
+      <span className="block break-words text-sm font-semibold">
+        {badge && (
+          <span className={`mr-1.5 font-bold ${style.badge}`}>
+            {badge}
+          </span>
+        )}
+        {text}
+      </span>
+      {sub && <span className={`block break-words text-sm tabular-nums ${style.sub}`}>{sub}</span>}
+    </span>
+  );
+  const onClick = getEntryAction(entry, onSelectTask, onSelectEvent);
+  if (onClick) {
+    return (
+      <button type="button" onClick={onClick} className={className}>
+        {body}
+        <ChevronRight className="h-4 w-4 shrink-0 text-slate-500" />
+      </button>
+    );
   }
-}
+  return <div className={className}>{body}</div>;
+};
 
 export const MobileCalendarView: React.FC<MobileCalendarViewProps> = ({
   year,
@@ -63,7 +78,9 @@ export const MobileCalendarView: React.FC<MobileCalendarViewProps> = ({
   feedbackSourceTasks,
   members,
   canAddTask,
+  today,
   onSelectTask,
+  onSelectEvent,
   onAddTaskOnDate,
 }) => {
   const cells = useMemo(() => getMonthCalendarDays(year, month), [year, month]);
@@ -81,83 +98,50 @@ export const MobileCalendarView: React.FC<MobileCalendarViewProps> = ({
     [year, month, deptId, majorEvents, tasks, feedbackSourceTasks, members]
   );
 
-  const [subMode, setSubMode] = useState<'calendar' | 'timeline'>('calendar');
-  const [selectedDate, setSelectedDate] = useState<string>(
-    `${year}-${String(month).padStart(2, '0')}-01`
+  const timelineDates = useMemo(
+    () =>
+      Object.keys(entryMap)
+        .filter((d) => entryMap[d].some((e) => e.label))
+        .sort(),
+    [entryMap]
   );
 
-  // Pick first date with entries whenever month/dept changes
-  useEffect(() => {
-    const datesWithEntries = Object.keys(entryMap).sort();
-    if (datesWithEntries.length > 0) {
-      setSelectedDate(datesWithEntries[0]);
-    } else {
-      setSelectedDate(`${year}-${String(month).padStart(2, '0')}-01`);
-    }
-  }, [year, month, deptId, entryMap]);
+  const monthPrefix = `${year}-${String(month).padStart(2, '0')}-`;
+  const [subMode, setSubMode] = useState<'calendar' | 'timeline'>('calendar');
+  const [pickedDate, setPickedDate] = useState<string | null>(null);
 
-  const meta = DEPT_META[deptId];
+  useEffect(() => setPickedDate(null), [year, month, deptId]);
+
+  // 직접 고른 날짜 → 오늘 → 일정이 있는 첫 날짜 순으로 보여 줍니다.
+  const selectedDate = pickedDate?.startsWith(monthPrefix)
+    ? pickedDate
+    : today.startsWith(monthPrefix)
+    ? today
+    : timelineDates[0] || `${monthPrefix}01`;
   const selectedEntries = (entryMap[selectedDate] || []).filter((e) => e.label);
-
-  const timelineDates = useMemo(() => {
-    return Object.keys(entryMap)
-      .filter((d) => entryMap[d].some((e) => e.label))
-      .sort();
-  }, [entryMap]);
-
-  const formatDateHeader = (ds: string) => {
-    const dt = new Date(ds + 'T00:00:00');
-    const dow = WEEKDAYS[dt.getDay()];
-    const [, m, d] = ds.split('-');
-    return `${Number(m)}월 ${Number(d)}일 (${dow})`;
-  };
 
   return (
     <div className="space-y-3">
-      {/* Sub-mode switch: Dot Calendar vs Full Month Timeline */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <span
-            className="h-3.5 w-1.5 shrink-0 rounded-full"
-            style={{ backgroundColor: meta.accentHex }}
-          />
-          <h2 className="truncate text-sm font-extrabold text-slate-900">
-            {year}년 {month}월 · {meta.name}
-          </h2>
-        </div>
-
-        <div className="inline-flex shrink-0 rounded-xl bg-slate-200/70 p-0.5 text-[11px] font-bold">
-          <button
-            type="button"
-            onClick={() => setSubMode('calendar')}
-            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 ${
-              subMode === 'calendar' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
-            }`}
-          >
-            <CalendarDays className="h-3 w-3" /> 달력
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubMode('timeline')}
-            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 ${
-              subMode === 'timeline' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
-            }`}
-          >
-            <ListFilter className="h-3 w-3" /> 타임라인
-          </button>
-        </div>
-      </div>
+      <Segmented
+        label="달력 보기 방식"
+        fill
+        value={subMode}
+        onChange={setSubMode}
+        options={[
+          { value: 'calendar', label: '월간 달력' },
+          { value: 'timeline', label: '날짜순 목록' },
+        ]}
+      />
 
       {subMode === 'calendar' ? (
         <>
-          {/* Compact Interactive Dot Calendar */}
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-            <div className="grid grid-cols-7 border-b border-slate-100 bg-slate-50/80 py-2 text-center text-[11px] font-bold">
+          <div className="rounded-xl bg-white p-2">
+            <div className="grid grid-cols-7 py-1.5 text-center text-sm font-semibold">
               {WEEKDAYS.map((day, i) => (
                 <div
                   key={day}
                   className={
-                    i === 0 ? 'text-rose-500' : i === 6 ? 'text-blue-600' : 'text-slate-500'
+                    i === 0 ? 'text-rose-600' : i === 6 ? 'text-indigo-700' : 'text-slate-600'
                   }
                 >
                   {day}
@@ -165,150 +149,125 @@ export const MobileCalendarView: React.FC<MobileCalendarViewProps> = ({
               ))}
             </div>
 
-            <div className="grid grid-cols-7 gap-y-1 p-2">
+            <div className="grid grid-cols-7 gap-y-1">
               {cells.map((dateStr, idx) => {
-                if (!dateStr) {
-                  return <div key={idx} className="h-12" />;
-                }
-                const dayNum = Number(dateStr.split('-')[2]);
-                const colIdx = idx % 7;
-                const entries = (entryMap[dateStr] || []).filter((e) => e.label);
+                if (!dateStr) return <div key={idx} className="h-12" />;
+                const col = idx % 7;
+                const all = entryMap[dateStr] || [];
+                const labelled = all.filter((e) => e.label);
+                const kinds = [...new Set(labelled.map(getEntryKind))].slice(0, 3);
                 const isSelected = selectedDate === dateStr;
-                const hasExam = (entryMap[dateStr] || []).some((e) => e.tone === 'exam');
-
-                // Unique tones for up to 3 dots
-                const uniqueTones = Array.from(new Set(entries.map((e) => e.tone))).slice(0, 3);
+                const isToday = today === dateStr;
+                const hasExam = all.some((e) => e.tone === 'exam');
 
                 return (
                   <button
                     key={dateStr}
                     type="button"
-                    onClick={() => setSelectedDate(dateStr)}
-                    className={`flex h-12 flex-col items-center justify-center rounded-xl transition ${
+                    aria-pressed={isSelected}
+                    aria-label={`${formatDateHeader(dateStr)}${isToday ? ' 오늘' : ''}, 일정 ${labelled.length}건`}
+                    onClick={() => setPickedDate(dateStr)}
+                    className={`flex h-12 flex-col items-center justify-center rounded-lg ${
                       isSelected
-                        ? 'bg-slate-900 text-white shadow-xs'
-                        : hasExam
-                        ? 'bg-rose-50 text-rose-800'
-                        : 'hover:bg-slate-100'
+                        ? 'bg-indigo-200'
+                        : `${hasExam ? 'bg-rose-50' : ''} ${
+                            isToday ? 'ring-2 ring-inset ring-indigo-300' : ''
+                          }`
                     }`}
                   >
                     <span
-                      className={`text-xs font-bold tabular-nums ${
+                      className={`text-base font-semibold leading-tight tabular-nums ${
                         isSelected
-                          ? 'text-white'
-                          : colIdx === 0
-                          ? 'text-rose-500'
-                          : colIdx === 6
-                          ? 'text-blue-600'
-                          : 'text-slate-800'
+                          ? 'text-indigo-950'
+                          : col === 0
+                          ? 'text-rose-600'
+                          : col === 6
+                          ? 'text-indigo-700'
+                          : 'text-slate-900'
                       }`}
                     >
-                      {dayNum}
+                      {Number(dateStr.slice(8))}
                     </span>
-                    <div className="mt-1 flex h-1.5 items-center gap-0.5">
-                      {uniqueTones.map((tone) => (
+                    <span className="mt-1 flex h-1.5 items-center gap-0.5">
+                      {kinds.map((k) => (
                         <span
-                          key={tone}
+                          key={k}
                           className={`h-1.5 w-1.5 rounded-full ${
-                            isSelected ? 'bg-amber-300' : getDotColor(tone)
+                            isSelected ? 'bg-indigo-600' : ENTRY_STYLES[k].dot
                           }`}
                         />
                       ))}
-                    </div>
+                    </span>
                   </button>
                 );
               })}
             </div>
+            <div className="mt-2 px-2 pb-1">
+              <EntryLegend deptId={deptId} />
+            </div>
           </div>
 
-          {/* Selected Date Agenda Cards */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-            <div className="mb-3 flex items-center justify-between">
-              <div className="text-sm font-extrabold text-slate-900">
+          <div className="rounded-xl bg-white p-4">
+            <div className="mb-3 flex min-h-10 items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-slate-900">
                 {formatDateHeader(selectedDate)}
-              </div>
+                {selectedDate === today && (
+                  <span className="ml-2 text-sm font-semibold text-indigo-700">오늘</span>
+                )}
+              </h2>
               {canAddTask && onAddTaskOnDate && (
                 <button
                   type="button"
                   onClick={() => onAddTaskOnDate(selectedDate)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-100"
+                  className="inline-flex h-10 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-indigo-700 active:bg-indigo-50"
                 >
-                  <Plus className="h-3 w-3" /> 일정 추가
+                  <Plus className="h-4 w-4" /> 업무 추가
                 </button>
               )}
             </div>
 
             {selectedEntries.length === 0 ? (
-              <div className="py-6 text-center text-xs text-slate-400">
-                이 날짜에 등록된 일정이 없습니다.
-              </div>
+              <p className="py-4 text-center text-sm text-slate-600">이 날짜에는 일정이 없습니다.</p>
             ) : (
               <div className="space-y-2">
                 {selectedEntries.map((entry) => (
-                  <div
+                  <EntryCard
                     key={entry.id}
-                    onClick={() => entry.task && onSelectTask && onSelectTask(entry.task)}
-                    className={`rounded-xl border border-slate-200/70 border-l-4 px-3.5 py-2.5 ${getCardBorder(
-                      entry.tone
-                    )} ${entry.task && onSelectTask ? 'cursor-pointer active:scale-[0.99]' : ''}`}
-                  >
-                    <div className="break-words text-xs font-bold text-slate-900">{entry.label}</div>
-                    {entry.subLabel && (
-                      <div className="mt-0.5 break-words text-[11px] text-slate-600 tabular-nums">
-                        {entry.subLabel}
-                      </div>
-                    )}
-                    {entry.task && onSelectTask && (
-                      <div className="mt-1 text-[10px] font-semibold text-blue-600">
-                        탭하여 상세 보기 / 수정 →
-                      </div>
-                    )}
-                  </div>
+                    entry={entry}
+                    onSelectTask={onSelectTask}
+                    onSelectEvent={onSelectEvent}
+                  />
                 ))}
               </div>
             )}
           </div>
         </>
+      ) : timelineDates.length === 0 ? (
+        <p className="rounded-xl border border-slate-200 bg-white py-10 text-center text-sm text-slate-600">
+          {month}월에 등록된 일정이 없습니다.
+        </p>
       ) : (
-        /* Full Month Chronological Timeline */
-        <div className="space-y-2.5">
-          {timelineDates.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200 bg-white py-10 text-center text-xs text-slate-400">
-              {month}월에 등록된 일정이 없습니다.
+        <div className="divide-y divide-slate-200 rounded-xl bg-white">
+          {timelineDates.map((ds) => (
+            <div key={ds} className="p-4">
+              <h3 className="mb-2 text-sm font-bold text-slate-800">
+                {formatDateHeader(ds)}
+                {ds === today && <span className="ml-2 text-indigo-700">오늘</span>}
+              </h3>
+              <div className="space-y-2">
+                {entryMap[ds]
+                  .filter((e) => e.label)
+                  .map((entry) => (
+                    <EntryCard
+                    key={entry.id}
+                    entry={entry}
+                    onSelectTask={onSelectTask}
+                    onSelectEvent={onSelectEvent}
+                  />
+                  ))}
+              </div>
             </div>
-          ) : (
-            timelineDates.map((ds) => {
-              const items = entryMap[ds].filter((e) => e.label);
-              return (
-                <div
-                  key={ds}
-                  className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs"
-                >
-                  <div className="mb-2 text-xs font-extrabold text-slate-600">
-                    {formatDateHeader(ds)}
-                  </div>
-                  <div className="space-y-1.5">
-                    {items.map((entry) => (
-                      <div
-                        key={entry.id}
-                        onClick={() => entry.task && onSelectTask && onSelectTask(entry.task)}
-                        className={`rounded-xl border border-slate-200/70 border-l-4 px-3 py-2 ${getCardBorder(
-                          entry.tone
-                        )} ${entry.task && onSelectTask ? 'cursor-pointer' : ''}`}
-                      >
-                        <div className="text-xs font-bold text-slate-900">{entry.label}</div>
-                        {entry.subLabel && (
-                          <div className="mt-0.5 text-[11px] text-slate-600 tabular-nums">
-                            {entry.subLabel}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              );
-            })
-          )}
+          ))}
         </div>
       )}
     </div>

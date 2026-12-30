@@ -3,7 +3,9 @@
 아이프렌드(i-Friend) 기수별·월별·부서별 업무 달력 및 업무 리스트를 관리하고, 주요 일정 픽스 시 연쇄 업무를 자동 추천하며, 가로 A4 PDF로 저장·인쇄할 수 있는 풀스택 웹앱입니다.
 
 ## 주요 기능
-- **기수 선택 첫 화면 (`28기 1학기` / `27기 2학기`)**: 기수 선택 시 역할별 간편 접속(PIN) 후 입장
+- **첫 화면 로그인**: 회장단은 `관리자로 로그인` 후 기수를 골라 이전 기수도 참고, 부장·부원은 `로그인`에서 역할을 고르고 PIN 입력
+- **자동 새로고침**: 화면을 보고 있는 동안 30초마다 다른 사람이 바꾼 내용을 반영
+- **백업·복원**: PC 설정에서 전체 데이터를 파일로 저장하고 되돌리기
 - **28기 1학기 온보딩 & 26기 회의록 기반 추천 일정 채택**:
   - 회장단 첫 로그인 시 각 부장·부원 비밀번호 초기 설정
   - 1월 회장단 초기 세팅 및 2~6월 26기 기반 추천 일정 월별 선택 채택 (미채택 일정만 계속 표시)
@@ -23,6 +25,12 @@ npm start
 ```
 실행 후 브라우저에서 `http://localhost:3001` 접속 (Windows에서는 `실행하기.bat` 더블클릭 가능).
 
-## 웹 배포 (Render 무료 배포 예시)
-1. [Render](https://render.com)에서 **New + → Blueprint** 또는 **Web Service** 선택 후 이 GitHub 저장소 연결
-2. `render.yaml`이 자동으로 인식됩니다 (`Build Command: npm install && npm run build`, `Start Command: npm start`, Node 22).
+## 웹 배포 (Vercel)
+화면은 정적 파일로, `/api`만 서버 함수로 배포됩니다. 데이터는 기존 Supabase를 그대로 씁니다.
+1. [Vercel](https://vercel.com)에서 **Add New → Project**로 이 GitHub 저장소를 연결합니다. 빌드 설정은 `vercel.json`이 자동으로 적용됩니다.
+2. **Environment Variables**에 두 값을 넣고 배포합니다.
+   - `SUPABASE_URL`: `render.yaml`에 적힌 주소
+   - `SUPABASE_SERVICE_ROLE_KEY`: Supabase의 service role 키 (저장소에 올리지 마세요)
+3. 새 주소에서 일정이 그대로 보이는지 확인한 뒤 **기존 Render 서비스를 중지**합니다. 예전 버전 서버가 함께 켜져 있으면 새 주소에서 저장한 내용을 덮어쓸 수 있습니다.
+
+Supabase에 연결되지 않으면 샘플 데이터로 대신하지 않고 오류를 표시하며, 저장도 하지 않습니다.

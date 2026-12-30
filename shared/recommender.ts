@@ -39,9 +39,7 @@ export function generateRecommendedTasks(
   }
 
   const applicable = rules.filter((r) => r.enabled && r.eventType === event.type);
-  const eventDisplayName = event.location
-    ? `${event.title} (${event.location})`
-    : event.title;
+  const eventDisplayName = getEventDisplayName(event);
   const shortTag = deriveShortTag(event);
 
   return applicable.map((rule) => {
@@ -80,6 +78,46 @@ export function generateRecommendedTasks(
       uploadNote: rule.uploadNote,
       completed: false,
     };
+  });
+}
+
+function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+function getEventDisplayName(event: Pick<MajorEvent, 'title' | 'location'>): string {
+  return event.location ? `${event.title} (${event.location})` : event.title;
+}
+
+/**
+ * 주요 일정이 바뀌면 연결된 업무의 행사 이름을 맞추고, moveDates면 날짜도 같은 일수만큼 옮깁니다.
+ * 마감일 기준으로 추천된 업무는 마감일이 옮겨진 만큼 움직입니다.
+ */
+export function applyMajorEventChange(
+  before: MajorEvent,
+  after: MajorEvent,
+  tasks: TaskItem[],
+  rules: RecommendationRule[],
+  moveDates: boolean
+): TaskItem[] {
+  const startShift = daysBetween(before.date, after.date);
+  const endShift = daysBetween(before.endDate || before.date, after.endDate || after.date);
+  return tasks.map((t) => {
+    if (t.majorEventId !== before.id) return t;
+    const next = { ...t };
+    if (t.eventName === getEventDisplayName(before)) next.eventName = getEventDisplayName(after);
+    else if (t.eventName === before.title) next.eventName = after.title;
+    if (t.shortEventTag === deriveShortTag(before)) next.shortEventTag = deriveShortTag(after);
+    if (moveDates) {
+      const rule = rules.find(
+        (r) => r.eventType === before.type && r.department === t.department && r.title === t.title
+      );
+      const shift = rule?.anchor === 'end' ? endShift : startShift;
+      if (t.draftDate) next.draftDate = addDays(t.draftDate, shift);
+      if (t.finalDate) next.finalDate = addDays(t.finalDate, shift);
+      if (t.uploadDate) next.uploadDate = addDays(t.uploadDate, shift);
+    }
+    return next;
   });
 }
 

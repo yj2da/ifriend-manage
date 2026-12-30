@@ -1,77 +1,39 @@
-import React, { useEffect, useState } from 'react';
-import { Lock, X, ShieldCheck, User } from 'lucide-react';
-import { DEPT_META, type Member, type RoleId } from '../../shared/types';
+import React, { useState } from 'react';
+import type { RoleId } from '../../shared/types';
 import { api, type AuthSession } from '../api';
+import { BTN, INPUT_CLASS, LABEL_CLASS, Modal } from './ui';
 
 interface LoginModalProps {
-  open: boolean;
-  members: Member[];
-  presidentOnly?: boolean;
-  notice?: string;
+  /** admin은 회장단, staff는 부장·부원 로그인입니다. */
+  mode: 'admin' | 'staff';
   onClose: () => void;
   onSuccess: (session: AuthSession) => void;
 }
 
-const ROLE_LIST: { role: RoleId; label: string }[] = [
-  { role: 'president', label: '회장단 (전체 관리 · 승인)' },
-  { role: 'dept_planning', label: '기획부장 (수정 요청)' },
-  { role: 'dept_pr', label: '홍보부장 (수정 요청)' },
-  { role: 'dept_admin', label: '행정부장 (수정 요청)' },
-  { role: 'dept_translation', label: '관번부장 (수정 요청)' },
-  { role: 'dept_mission', label: '미션총괄 (수정 요청)' },
-  { role: 'member', label: '부원 (일정 열람 전용)' },
-];
+const STAFF_KINDS = [
+  { value: 'dept', label: '부장', desc: '우리 부서 수정 요청' },
+  { value: 'member', label: '부원', desc: '일정 보기' },
+] as const;
 
-export const LoginModal: React.FC<LoginModalProps> = ({
-  open,
-  members,
-  presidentOnly = false,
-  notice,
-  onClose,
-  onSuccess,
-}) => {
-  const [role, setRole] = useState<RoleId>('president');
-  const [selectedMemberId, setSelectedMemberId] = useState<string>('');
+export const LoginModal: React.FC<LoginModalProps> = ({ mode, onClose, onSuccess }) => {
+  const [staffKind, setStaffKind] = useState<'dept' | 'member' | null>(null);
   const [pin, setPin] = useState('');
+  const [choices, setChoices] = useState<{ role: RoleId; label: string }[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const kind = mode === 'admin' ? 'president' : staffKind;
 
-  useEffect(() => {
-    if (open && presidentOnly) {
-      setRole('president');
-      setError('');
-    }
-  }, [open, presidentOnly]);
-
-  if (!open) return null;
-
-  const visibleRoles = presidentOnly
-    ? ROLE_LIST.filter((r) => r.role === 'president')
-    : ROLE_LIST;
-  const selectableMembers = members.filter((m) => m.department !== 'president');
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    if (role === 'member' && selectableMembers.length > 0 && !selectedMemberId) {
-      setError('본인 이름을 선택해 주세요.');
+  const login = async (role?: RoleId) => {
+    if (!kind) {
+      setError('부장인지 부원인지 골라 주세요.');
       return;
     }
+    setError('');
     setLoading(true);
     try {
-      const session = await api.login(role, pin.trim());
-      if (role === 'member' && selectedMemberId) {
-        const picked = selectableMembers.find((m) => m.id === selectedMemberId);
-        if (picked) {
-          session.memberName = picked.name;
-          session.memberDepartment =
-            picked.department === 'president' ? 'all' : picked.department;
-          session.label = `${picked.name} (부원)`;
-        }
-      }
-      onSuccess(session);
-      setPin('');
-      onClose();
+      const result = await api.login(kind, pin.trim(), role);
+      if ('choices' in result) setChoices(result.choices);
+      else onSuccess(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : '로그인에 실패했습니다.');
     } finally {
@@ -80,102 +42,92 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-200/80 bg-white px-6 py-4">
-          <div className="flex items-center gap-2.5">
-            <ShieldCheck className="h-5 w-5 text-slate-700" />
-            <h2 className="text-base font-bold tracking-tight text-slate-900">역할별 간편 접속 (PIN)</h2>
-          </div>
-          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
-            <X className="h-5 w-5" />
+    <Modal
+      title={mode === 'admin' ? '관리자 로그인' : '로그인'}
+      description={mode === 'admin' ? '회장단 접속코드를 입력해 주세요.' : undefined}
+      size="sm"
+      onClose={onClose}
+      onSubmit={(e) => {
+        e.preventDefault();
+        login();
+      }}
+      footer={
+        choices.length === 0 && (
+          <button type="submit" disabled={loading} className={`${BTN.primary} w-full`}>
+            {loading ? '확인 중...' : '로그인'}
           </button>
+        )
+      }
+    >
+      {mode === 'staff' && (
+        <div role="group" aria-label="역할" className="grid grid-cols-2 gap-2">
+          {STAFF_KINDS.map((k) => (
+            <button
+              key={k.value}
+              type="button"
+              aria-pressed={staffKind === k.value}
+              onClick={() => {
+                setStaffKind(k.value);
+                setChoices([]);
+                setError('');
+              }}
+              className={`rounded-xl border px-4 py-4 text-left transition ${
+                staffKind === k.value
+                  ? 'border-indigo-400 bg-indigo-50 ring-1 ring-indigo-300'
+                  : 'border-slate-300 hover:bg-slate-50'
+              }`}
+            >
+              <span className="block text-base font-bold text-slate-900">{k.label}</span>
+              <span className="block break-keep text-sm text-slate-600">{k.desc}</span>
+            </button>
+          ))}
         </div>
+      )}
 
-        <form onSubmit={handleSubmit} className="max-h-[78dvh] space-y-4 overflow-y-auto p-5 sm:p-6">
-          {notice && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-900">
-              {notice}
-            </div>
-          )}
-          <div>
-            <label className="mb-1.5 block text-xs font-bold text-slate-700">역할 선택</label>
-            <div className="grid grid-cols-1 gap-1.5">
-              {visibleRoles.map((r) => (
-                <button
-                  key={r.role}
-                  type="button"
-                  onClick={() => {
-                    setRole(r.role);
-                    setError('');
-                  }}
-                  className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-left text-xs transition ${
-                    role === r.role
-                      ? 'border-blue-600 bg-blue-50 font-bold text-blue-900 ring-2 ring-blue-100'
-                      : 'border-slate-200 text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <span>{r.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
+      <label className="block">
+        <span className={LABEL_CLASS}>접속코드 (PIN)</span>
+        <input
+          type="password"
+          required
+          value={pin}
+          onChange={(e) => {
+            setPin(e.target.value);
+            setChoices([]);
+          }}
+          placeholder="접속코드 입력"
+          className={INPUT_CLASS}
+        />
+        {mode === 'staff' && (
+          <span className="mt-1.5 block text-sm text-slate-600">
+            접속코드를 모르면 회장단에게 물어보세요.
+          </span>
+        )}
+      </label>
 
-          {role === 'member' && (
-            <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3.5">
-              <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-blue-900">
-                <User className="h-3.5 w-3.5" />
-                내 이름 선택 (내 일정만 바로 확인)
-              </label>
-              <select
-                value={selectedMemberId}
-                onChange={(e) => {
-                  setSelectedMemberId(e.target.value);
-                  setError('');
-                }}
-                className="w-full rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-blue-500 focus:outline-none"
+      {choices.length > 0 && (
+        <div role="group" aria-label="부서" className="space-y-2">
+          <p className="text-sm font-semibold text-slate-800">어느 부서인가요?</p>
+          <div className="flex flex-wrap gap-2">
+            {choices.map((c) => (
+              <button
+                key={c.role}
+                type="button"
+                disabled={loading}
+                onClick={() => login(c.role)}
+                className={BTN.secondary}
               >
-                <option value="">-- 이름을 선택하세요 --</option>
-                {selectableMembers.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} ({m.department === 'president' ? '회장단' : DEPT_META[m.department].name}
-                    {m.roleLabel ? ` · ${m.roleLabel}` : ''})
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <div>
-            <label className="mb-1 block text-xs font-bold text-slate-700">접속코드 (PIN)</label>
-            <div className="relative">
-              <Lock className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-              <input
-                type="password"
-                required
-                value={pin}
-                onChange={(e) => setPin(e.target.value)}
-                placeholder="접속코드 4자리 입력"
-                className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 font-mono text-sm tracking-widest focus:border-blue-500 focus:outline-none"
-              />
-            </div>
+                {c.label}
+              </button>
+            ))}
           </div>
+        </div>
+      )}
 
-          {error && (
-            <div className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
-              {error}
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full rounded-xl bg-slate-900 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-slate-800 disabled:opacity-50"
-          >
-            {loading ? '확인 중...' : '접속하기'}
-          </button>
-        </form>
-      </div>
-    </div>
+      {error && (
+        <p role="alert" className="rounded-lg bg-rose-50 px-3.5 py-2.5 text-sm font-semibold text-rose-800">
+          {error}
+        </p>
+      )}
+    </Modal>
   );
 };

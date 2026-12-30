@@ -24,6 +24,18 @@ export interface ServerState extends AppDatabase {
   serverToday: string;
 }
 
+export class ApiError extends Error {
+  /** HTTP 상태 코드. 서버에 닿지 못했으면 0입니다. */
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** president = 관리자 로그인, dept = 부장, member = 부원 */
+export type LoginKind = 'president' | 'dept' | 'member';
+
 async function request<T>(
   url: string,
   options: RequestInit = {},
@@ -37,10 +49,15 @@ async function request<T>(
     headers['x-role'] = session.role;
     headers['x-pin'] = session.pin;
   }
-  const res = await fetch(url, { ...options, headers });
+  let res: Response;
+  try {
+    res = await fetch(url, { ...options, headers });
+  } catch {
+    throw new ApiError(0, '서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.');
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `요청 실패 (${res.status})`);
+    throw new ApiError(res.status, (data as { error?: string }).error || `요청 실패 (${res.status})`);
   }
   return data as T;
 }
@@ -49,10 +66,11 @@ export const api = {
   getState: (session?: AuthSession | null) =>
     request<ServerState>('/api/state', {}, session),
 
-  login: (role: RoleId, pin: string) =>
-    request<AuthSession>('/api/auth/login', {
+  /** 여러 부서가 같은 접속코드를 쓰면 choices가 오고, 고른 role로 다시 요청합니다. */
+  login: (kind: LoginKind, pin: string, role?: RoleId) =>
+    request<AuthSession | { choices: { role: RoleId; label: string }[] }>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ role, pin }),
+      body: JSON.stringify({ kind, role, pin }),
     }),
 
   createTerm: (
@@ -65,13 +83,6 @@ export const api = {
       session
     ),
 
-  setActiveTerm: (termId: string, session?: AuthSession | null) =>
-    request<{ activeTermId: string }>(
-      '/api/terms/active',
-      { method: 'PUT', body: JSON.stringify({ termId }) },
-      session
-    ),
-
   createMajorEvent: (
     event: Omit<MajorEvent, 'id'>,
     recommendedTasks: Omit<TaskItem, 'id'>[],
@@ -80,6 +91,18 @@ export const api = {
     request<{ event: MajorEvent; tasks: TaskItem[] }>(
       '/api/major-events',
       { method: 'POST', body: JSON.stringify({ event, recommendedTasks }) },
+      session
+    ),
+
+  updateMajorEvent: (
+    id: string,
+    event: Omit<MajorEvent, 'id' | 'termId'>,
+    moveTasks: boolean,
+    session: AuthSession
+  ) =>
+    request<MajorEvent>(
+      `/api/major-events/${id}`,
+      { method: 'PUT', body: JSON.stringify({ event, moveTasks }) },
       session
     ),
 
@@ -185,6 +208,13 @@ export const api = {
     request<RoleConfig[]>(
       '/api/roles',
       { method: 'PUT', body: JSON.stringify({ roles }) },
+      session
+    ),
+
+  restore: (data: AppDatabase, session: AuthSession) =>
+    request<{ ok: boolean }>(
+      '/api/restore',
+      { method: 'POST', body: JSON.stringify({ data }) },
       session
     ),
 

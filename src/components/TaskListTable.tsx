@@ -1,7 +1,14 @@
 import React from 'react';
 import { Pencil, Trash2, Send } from 'lucide-react';
 import { DEPT_META, type TaskItem, type WorkDeptId } from '../../shared/types';
-import { formatShortDate } from '../../shared/recommender';
+import {
+  formatDateDow,
+  getDdayLabel,
+  getNextStage,
+  getTaskStages,
+  groupTasksByEvent,
+  type TaskStage,
+} from '../utils/taskStages';
 
 interface TaskListTableProps {
   department: WorkDeptId;
@@ -9,10 +16,37 @@ interface TaskListTableProps {
   canDirectEdit: boolean;
   canRequestEdit: boolean;
   compactForPrint?: boolean;
+  today?: string;
   onEditTask?: (task: TaskItem) => void;
   onDeleteTask?: (task: TaskItem) => void;
   onRequestChange?: (task: TaskItem) => void;
 }
+
+const StageCell: React.FC<{ stage?: TaskStage; isNext: boolean; today?: string; stacked: boolean }> = ({
+  stage,
+  isNext,
+  today,
+  stacked,
+}) => {
+  if (!stage) return <span className="text-slate-400">–</span>;
+  const isPast = Boolean(today && stage.date < today);
+  const dday = isNext && today ? getDdayLabel(stage.date, today) : null;
+  return (
+    <div className={`tabular-nums ${stacked ? '' : 'flex flex-wrap items-baseline gap-x-1.5'}`}>
+      <div
+        className={`flex flex-wrap items-center gap-x-1.5 ${
+          isPast ? 'text-slate-500' : 'font-semibold text-slate-900'
+        }`}
+      >
+        <span className="whitespace-nowrap">{formatDateDow(stage.date)}</span>
+        {dday && (
+          <span className="text-xs font-bold text-rose-700">{dday}</span>
+        )}
+      </div>
+      {stage.time && <div className="text-xs text-slate-500">{stage.time}</div>}
+    </div>
+  );
+};
 
 export const TaskListTable: React.FC<TaskListTableProps> = ({
   department,
@@ -20,280 +54,187 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
   canDirectEdit,
   canRequestEdit,
   compactForPrint = false,
+  today,
   onEditTask,
   onDeleteTask,
   onRequestChange,
 }) => {
   const meta = DEPT_META[department];
-  const deptTasks = tasks
-    .filter((t) => t.department === department)
-    .sort((a, b) => {
-      const evCmp = a.eventName.localeCompare(b.eventName, 'ko');
-      if (evCmp !== 0) return evCmp;
-      const dA = a.draftDate || a.finalDate || '9999-99-99';
-      const dB = b.draftDate || b.finalDate || '9999-99-99';
-      return dA.localeCompare(dB);
-    });
-
-  const grouped: { eventName: string; items: TaskItem[] }[] = [];
-  for (const t of deptTasks) {
-    const existing = grouped.find((g) => g.eventName === t.eventName);
-    if (existing) existing.items.push(t);
-    else grouped.push({ eventName: t.eventName, items: [t] });
-  }
-
-  const showUploadCol = department === 'pr' || deptTasks.some((t) => Boolean(t.uploadDate));
+  const deptTasks = tasks.filter((t) => t.department === department);
+  const groups = groupTasksByEvent(deptTasks);
   const showActions = !compactForPrint && (canDirectEdit || canRequestEdit);
+  const cell = compactForPrint ? 'px-3 py-1' : 'px-5 py-3.5';
 
   return (
-    <div
-      className={`overflow-hidden rounded-2xl bg-white ${
-        compactForPrint
-          ? 'border border-slate-300'
-          : 'border border-slate-200/80'
+    <section
+      className={`overflow-hidden rounded-xl border bg-white ${
+        compactForPrint ? 'border-slate-300' : 'border-slate-200'
       }`}
     >
-      {/* Minimal Notion/Linear Section Header */}
-      <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
-        <div className="flex items-center gap-2.5">
-          <span
-            className="h-2.5 w-2.5 rounded-full"
-            style={{ backgroundColor: meta.accentHex }}
-          />
-          <h3 className="text-[15px] font-bold tracking-tight text-slate-900">
-            {meta.name}
-          </h3>
-          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-500 tabular-nums">
-            {deptTasks.length}
-          </span>
-        </div>
-        {!compactForPrint && (
-          <span className="text-xs text-slate-400">행사별 업무 및 마감 일정</span>
+      <div
+        className={`flex items-center gap-2.5 border-b border-slate-200 px-4 ${
+          compactForPrint ? 'py-2' : '!px-5 py-4'
+        }`}
+      >
+        <span className="h-3 w-3 rounded-full" style={{ backgroundColor: meta.accentHex }} />
+        <h3 className="text-base font-bold text-slate-900">{meta.name}</h3>
+        <span className="text-sm font-medium text-slate-500 tabular-nums">{deptTasks.length}건</span>
+        {deptTasks.length === 0 && (
+          <span className="ml-auto text-sm text-slate-500">등록된 업무가 없습니다</span>
         )}
       </div>
 
-      {deptTasks.length === 0 ? (
-        <div className="py-12 text-center text-sm text-slate-400">
-          등록된 {meta.name} 업무가 없습니다.
-        </div>
-      ) : (
+      {deptTasks.length > 0 && (
         <div className="overflow-x-auto">
           <table
-            className={`w-full border-collapse text-left ${
-              compactForPrint ? 'text-xs' : 'text-[13px]'
+            className={`w-full table-fixed border-collapse text-left text-sm ${
+              compactForPrint ? '' : 'min-w-[800px]'
             }`}
           >
+            <colgroup>
+              <col />
+              <col className="w-[13%]" />
+              <col className="w-[14%]" />
+              <col className="w-[12%]" />
+              <col className="w-[14%]" />
+              <col className="w-[13%]" />
+              {showActions && <col className={canDirectEdit ? 'w-24' : 'w-32'} />}
+            </colgroup>
             <thead>
-              <tr className="border-b border-slate-100 bg-slate-50/60 text-xs font-medium text-slate-500">
-                <th className="px-5 py-2.5 font-medium">행사명</th>
-                <th className="px-4 py-2.5 font-medium">업무명</th>
-                <th className="px-4 py-2.5 font-medium">담당자</th>
-                <th className="px-4 py-2.5 font-medium">날짜</th>
-                <th className="px-4 py-2.5 font-medium">제출 시간</th>
-                <th className="px-4 py-2.5 font-medium">피드백 마감</th>
-                {showUploadCol && <th className="px-4 py-2.5 font-medium">업로드</th>}
+              <tr className="border-b border-slate-200 text-xs text-slate-600">
+                {['업무', '담당자', '초안', '전원 피드백', '최종 제출', '업로드'].map((h) => (
+                  <th key={h} scope="col" className={`${cell} !py-2 font-semibold`}>
+                    {h}
+                  </th>
+                ))}
                 {showActions && (
-                  <th className="px-4 py-2.5 text-right font-medium no-print">관리</th>
+                  <th scope="col" className={`${cell} !py-2 text-right font-semibold`}>
+                    관리
+                  </th>
                 )}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {grouped.map((group) => {
-                const totalRows = group.items.reduce(
-                  (acc, t) => acc + (t.draftDate && t.finalDate ? 2 : 1),
-                  0
-                );
-                let isFirstRowOfGroup = true;
-
-                return group.items.map((t) => {
-                  const hasTwoStages = Boolean(t.draftDate && t.finalDate);
-                  const rowsToRender = hasTwoStages
-                    ? [
-                        {
-                          key: `${t.id}-draft`,
-                          badge: '초안',
-                          date: formatShortDate(t.draftDate),
-                          submitTime: t.draftTime || '18:00',
-                          feedbackTime:
-                            t.feedbackType === 'all'
-                              ? `전체 ${t.feedbackTime || '23:59'}`
-                              : t.feedbackType === 'optional'
-                              ? `선택 ${t.feedbackTime || '23:59'}`
-                              : '',
-                        },
-                        {
-                          key: `${t.id}-final`,
-                          badge: '최종',
-                          date: formatShortDate(t.finalDate),
-                          submitTime: t.finalTime || '23:59',
-                          feedbackTime: '',
-                        },
-                      ]
-                    : [
-                        {
-                          key: `${t.id}-single`,
-                          badge: '',
-                          date: formatShortDate(t.finalDate || t.draftDate),
-                          submitTime:
-                            t.finalDate || t.draftDate
-                              ? t.finalTime || t.draftTime || '23:59'
-                              : '',
-                          feedbackTime:
-                            t.feedbackType === 'all'
-                              ? `전체 ${t.feedbackTime || '23:59'}`
-                              : t.feedbackType === 'optional'
-                              ? `선택 ${t.feedbackTime || '23:59'}`
-                              : '',
-                        },
-                      ];
-
-                  return rowsToRender.map((r, rIdx) => {
-                    const renderGroupCell = isFirstRowOfGroup;
-                    isFirstRowOfGroup = false;
-
-                    return (
-                      <tr
-                        key={r.key}
-                        className="group transition-colors hover:bg-slate-50/80"
+            {groups.map((group) => (
+              <tbody key={group.eventName} className="border-b border-slate-200 last:border-b-0">
+                <tr>
+                  <th
+                    scope="rowgroup"
+                    colSpan={showActions ? 7 : 6}
+                    className={`${cell} ${compactForPrint ? '' : '!pb-1.5 !pt-5'} text-sm font-semibold text-slate-600`}
+                  >
+                    {group.eventName}
+                  </th>
+                </tr>
+                {group.items.map((t) => {
+                  const stages = getTaskStages(t);
+                  const next = getNextStage(t, today);
+                  const stageCell = (key: TaskStage['key']) => (
+                    <td className={`${cell} align-top`}>
+                      <StageCell
+                        stage={stages.find((s) => s.key === key)}
+                        isNext={next?.key === key}
+                        today={today}
+                        stacked={compactForPrint}
+                      />
+                    </td>
+                  );
+                  const unassigned = !t.assignee || t.assignee === '미배정';
+                  return (
+                    <tr
+                      key={t.id}
+                      onClick={onEditTask ? () => onEditTask(t) : undefined}
+                      className={`border-t border-slate-100 hover:bg-slate-50 ${
+                        onEditTask ? 'cursor-pointer' : ''
+                      }`}
+                    >
+                      <td className={`${cell} break-keep align-top`}>
+                        <div className="font-semibold text-slate-900">
+                          {onEditTask ? (
+                            <button type="button" className="text-left hover:underline">
+                              {t.title}
+                            </button>
+                          ) : (
+                            t.title
+                          )}
+                          {t.presidentOnly && (
+                            <span className="mt-0.5 block w-fit text-xs font-medium text-slate-500">
+                              회장단 전용
+                            </span>
+                          )}
+                        </div>
+                        {t.memo && <div className="mt-0.5 text-xs text-slate-600">{t.memo}</div>}
+                      </td>
+                      <td
+                        className={`${cell} break-keep align-top ${
+                          unassigned ? 'font-semibold text-rose-700' : 'text-slate-800'
+                        }`}
                       >
-                        {renderGroupCell && (
-                          <td
-                            rowSpan={totalRows}
-                            className={`border-r border-slate-100 bg-white px-5 py-3 font-semibold text-slate-800 align-top ${
-                              compactForPrint ? 'w-44' : 'w-56'
-                            }`}
+                        {t.assignee || '미배정'}
+                      </td>
+                      {stageCell('draft')}
+                      <td className={`${cell} align-top tabular-nums`}>
+                        {t.feedbackType === 'none' ? (
+                          <span className="text-slate-400">–</span>
+                        ) : (
+                          <div className={compactForPrint ? '' : 'flex flex-wrap items-baseline gap-x-1.5'}>
+                            <div className="text-slate-900">
+                              {t.feedbackType === 'all' ? '전체' : '선택'}
+                            </div>
+                            <div className="text-xs text-slate-500">{t.feedbackTime || '23:59'}</div>
+                          </div>
+                        )}
+                      </td>
+                      {stageCell('final')}
+                      {stageCell('upload')}
+                      {showActions && (
+                        <td className={`${cell} !py-2 text-right align-top`}>
+                          <div
+                            className="inline-flex items-center gap-1"
+                            onClick={(e) => e.stopPropagation()}
                           >
-                            {group.eventName}
-                          </td>
-                        )}
-                        {rIdx === 0 && (
-                          <>
-                            <td
-                              rowSpan={rowsToRender.length}
-                              className="px-4 py-3 font-medium text-slate-900 align-middle"
-                            >
-                              <div className="flex items-center gap-1.5">
-                                <span>{t.title}</span>
-                                {t.presidentOnly && (
-                                  <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
-                                    회장단 전용
-                                  </span>
-                                )}
-                              </div>
-                              {t.memo && (
-                                <div className="mt-0.5 text-xs font-normal text-slate-400">
-                                  {t.memo}
-                                </div>
-                              )}
-                            </td>
-                            <td
-                              rowSpan={rowsToRender.length}
-                              className="px-4 py-3 align-middle"
-                            >
-                              <span
-                                className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ${
-                                  t.assignee === '미배정'
-                                    ? 'bg-rose-50 text-rose-600'
-                                    : 'bg-slate-100 text-slate-700'
-                                }`}
+                            {canDirectEdit && onEditTask && (
+                              <button
+                                type="button"
+                                onClick={() => onEditTask(t)}
+                                className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-200 hover:text-slate-900"
+                                title="수정"
+                                aria-label={`${t.title} 수정`}
                               >
-                                {t.assignee || '미배정'}
-                              </span>
-                            </td>
-                          </>
-                        )}
-
-                        <td className="px-4 py-2.5 font-medium text-slate-800 tabular-nums">
-                          <div className="inline-flex items-center gap-1.5">
-                            <span>{r.date}</span>
-                            {r.badge && (
-                              <span
-                                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                                  r.badge === '초안'
-                                    ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200/70'
-                                    : 'bg-blue-50 text-blue-700 ring-1 ring-blue-200/70'
-                                }`}
+                                <Pencil className="h-4 w-4" />
+                              </button>
+                            )}
+                            {canDirectEdit && onDeleteTask && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteTask(t)}
+                                className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-100 hover:text-rose-700"
+                                title="삭제"
+                                aria-label={`${t.title} 삭제`}
                               >
-                                {r.badge}
-                              </span>
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            )}
+                            {!canDirectEdit && canRequestEdit && onRequestChange && (
+                              <button
+                                type="button"
+                                onClick={() => onRequestChange(t)}
+                                className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                              >
+                                <Send className="h-3.5 w-3.5" />
+                                수정 요청
+                              </button>
                             )}
                           </div>
                         </td>
-                        <td className="px-4 py-2.5 text-slate-600 tabular-nums">
-                          {r.submitTime || <span className="text-slate-300">—</span>}
-                        </td>
-                        <td className="px-4 py-2.5 tabular-nums">
-                          {r.feedbackTime ? (
-                            <span className="inline-flex items-center rounded-md bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">
-                              {r.feedbackTime}
-                            </span>
-                          ) : (
-                            <span className="text-slate-300">—</span>
-                          )}
-                        </td>
-
-                        {showUploadCol && rIdx === 0 && (
-                          <td
-                            rowSpan={rowsToRender.length}
-                            className="px-4 py-3 align-middle font-medium text-emerald-700 tabular-nums"
-                          >
-                            {t.uploadDate ? (
-                              formatShortDate(t.uploadDate)
-                            ) : (
-                              <span className="text-slate-300">—</span>
-                            )}
-                          </td>
-                        )}
-
-                        {showActions && rIdx === 0 && (
-                          <td
-                            rowSpan={rowsToRender.length}
-                            className="px-4 py-3 text-right align-middle no-print"
-                          >
-                            <div className="inline-flex items-center justify-end gap-1">
-                              {canDirectEdit && onEditTask && (
-                                <button
-                                  type="button"
-                                  onClick={() => onEditTask(t)}
-                                  className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-800"
-                                  title="수정"
-                                >
-                                  <Pencil className="h-3.5 w-3.5" />
-                                </button>
-                              )}
-                              {canDirectEdit && onDeleteTask && (
-                                <button
-                                  type="button"
-                                  onClick={() => onDeleteTask(t)}
-                                  className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
-                                  title="삭제"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              )}
-                              {!canDirectEdit && canRequestEdit && onRequestChange && (
-                                <button
-                                  type="button"
-                                  onClick={() => onRequestChange(t)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 transition hover:bg-amber-100"
-                                  title="수정 요청"
-                                >
-                                  <Send className="h-3 w-3" />
-                                  수정 요청
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        )}
-                      </tr>
-                    );
-                  });
-                });
-              })}
-            </tbody>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            ))}
           </table>
         </div>
       )}
-    </div>
+    </section>
   );
 };

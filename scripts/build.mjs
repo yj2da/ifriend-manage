@@ -30,6 +30,8 @@ await esbuild.build({
   },
 });
 
+const themeCss = fs.readFileSync(path.join(rootDir, 'src', 'theme.css'), 'utf-8');
+
 const html = `<!doctype html>
 <html lang="ko">
   <head>
@@ -43,10 +45,14 @@ const html = `<!doctype html>
       href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
     />
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <style type="text/tailwindcss">
+@import "tailwindcss";
+${themeCss}
+    </style>
     <style>
       html, body {
         max-width: 100%;
-        overflow-x: hidden;
+        overflow-x: clip;
         -webkit-text-size-adjust: 100%;
       }
       body {
@@ -125,5 +131,48 @@ await esbuild.build({
   target: ['node20'],
   outfile: path.join(distDir, 'server.mjs'),
 });
+
+// Vercel에서는 화면은 정적 파일로, /api만 함수로 배포합니다. (로컬 확인: npm run build -- --vercel)
+if (process.env.VERCEL || process.argv.includes('--vercel')) {
+  const outDir = path.join(rootDir, '.vercel', 'output');
+  const funcDir = path.join(outDir, 'functions', 'api.func');
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(outDir, 'static'), { recursive: true });
+  fs.mkdirSync(funcDir, { recursive: true });
+  for (const file of ['index.html', 'app.js']) {
+    fs.copyFileSync(path.join(distDir, file), path.join(outDir, 'static', file));
+  }
+  await esbuild.build({
+    entryPoints: [path.join(rootDir, 'server', 'app.ts')],
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    target: ['node22'],
+    outfile: path.join(funcDir, 'index.cjs'),
+    footer: { js: 'module.exports = module.exports.default;' },
+    // import.meta는 로컬 데이터 파일 경로에만 쓰이고, Vercel에서는 그 코드를 실행하지 않습니다.
+    logOverride: { 'empty-import-meta': 'silent' },
+  });
+  const writeJson = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2));
+  writeJson(path.join(funcDir, '.vc-config.json'), {
+    runtime: 'nodejs22.x',
+    handler: 'index.cjs',
+    launcherType: 'Nodejs',
+    shouldAddHelpers: false,
+    regions: ['icn1'],
+    maxDuration: 30,
+  });
+  writeJson(path.join(outDir, 'config.json'), {
+    version: 3,
+    routes: [
+      { src: '^/api(?:/.*)?$', dest: '/api' },
+      { handle: 'filesystem' },
+      { src: '/.*', dest: '/index.html' },
+    ],
+    // 하루 한 번 DB를 읽어 Supabase 무료 프로젝트가 미사용으로 멈추는 일을 줄입니다.
+    crons: [{ path: '/api/health', schedule: '0 18 * * *' }],
+  });
+  console.log('[build] Done -> .vercel/output');
+}
 
 console.log('[build] Done -> dist/index.html, dist/app.js & dist/server.mjs');

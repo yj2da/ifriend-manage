@@ -166,16 +166,16 @@ export const DEPT_META: Record<
     badgeBg: 'bg-amber-100',
     badgeText: 'text-amber-900',
     headerBg: 'bg-amber-500',
-    accentHex: '#EAB308',
+    accentHex: '#FBD58A',
   },
   president: {
     id: 'president',
     name: '회장단',
     shortName: '회장',
-    badgeBg: 'bg-slate-800',
-    badgeText: 'text-amber-300',
+    badgeBg: 'bg-slate-200',
+    badgeText: 'text-slate-900',
     headerBg: 'bg-slate-900',
-    accentHex: '#0F172A',
+    accentHex: '#A9A5C0',
   },
   planning: {
     id: 'planning',
@@ -184,7 +184,7 @@ export const DEPT_META: Record<
     badgeBg: 'bg-blue-100',
     badgeText: 'text-blue-900',
     headerBg: 'bg-blue-600',
-    accentHex: '#2563EB',
+    accentHex: '#A6D2F7',
   },
   pr: {
     id: 'pr',
@@ -193,7 +193,7 @@ export const DEPT_META: Record<
     badgeBg: 'bg-pink-100',
     badgeText: 'text-pink-900',
     headerBg: 'bg-pink-600',
-    accentHex: '#DB2777',
+    accentHex: '#F9AFC0',
   },
   admin: {
     id: 'admin',
@@ -202,7 +202,7 @@ export const DEPT_META: Record<
     badgeBg: 'bg-emerald-100',
     badgeText: 'text-emerald-900',
     headerBg: 'bg-emerald-600',
-    accentHex: '#059669',
+    accentHex: '#9FE0C6',
   },
   translation: {
     id: 'translation',
@@ -211,7 +211,7 @@ export const DEPT_META: Record<
     badgeBg: 'bg-purple-100',
     badgeText: 'text-purple-900',
     headerBg: 'bg-purple-600',
-    accentHex: '#7C3AED',
+    accentHex: '#C8BDFB',
   },
   mission: {
     id: 'mission',
@@ -220,7 +220,7 @@ export const DEPT_META: Record<
     badgeBg: 'bg-orange-100',
     badgeText: 'text-orange-900',
     headerBg: 'bg-orange-500',
-    accentHex: '#EA580C',
+    accentHex: '#FFC09F',
   },
 };
 

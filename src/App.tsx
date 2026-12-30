@@ -1,27 +1,19 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
-  CalendarClock,
   CalendarPlus,
-  ChevronDown,
-  ChevronRight,
+  CircleHelp,
   ClipboardList,
   Inbox,
-  LayoutGrid,
   Lock,
-  LogIn,
   LogOut,
   Monitor,
   Plus,
   Printer,
+  Search,
   Settings,
-  ShieldCheck,
   Smartphone,
-  Sparkles,
-  Trash2,
   Unlock,
-  User,
-  ArrowRight,
 } from 'lucide-react';
 import {
   ALL_WORK_DEPTS,
@@ -34,12 +26,14 @@ import {
   type RecommendationRule,
   type RoleConfig,
   type TaskItem,
+  type Term,
   type WorkDeptId,
 } from '../shared/types';
 import { getMonthKey } from '../shared/recommender';
 import { getSemester1Preset } from '../shared/semester1Presets';
-import { api, type AuthSession, type ServerState } from './api';
+import { api, ApiError, type AuthSession, type ServerState } from './api';
 import { CalendarGrid } from './components/CalendarGrid';
+import { DayPanel } from './components/DayPanel';
 import { TaskListTable } from './components/TaskListTable';
 import { MobileCalendarView } from './components/MobileCalendarView';
 import { MobileTaskCardList } from './components/MobileTaskCardList';
@@ -53,12 +47,38 @@ import { PrintModal, type PrintConfig } from './components/PrintModal';
 import { PrintView } from './components/PrintView';
 import { SemesterRecommendModal } from './components/SemesterRecommendModal';
 import { InitialPinSetupModal } from './components/InitialPinSetupModal';
+import { FeedbackTable } from './components/FeedbackTable';
+import { GuideModal } from './components/GuideModal';
+import { TaskDetailModal } from './components/TaskDetailModal';
+import { BTN, INPUT_CLASS, Segmented } from './components/ui';
+import { downloadBackup } from './utils/backup';
 import { getTasksForMonth } from './utils/calendarEntries';
+import { formatDateDow } from './utils/taskStages';
 
 const SESSION_STORAGE_KEY = 'ifriend_scheduler_session_v1';
 const TERM_GATE_KEY = 'ifriend_term_selected_v1';
 const PUBLIC_DEPTS: DeptId[] = ['all', 'planning', 'pr', 'admin', 'translation', 'mission'];
 const PRESIDENT_DEPTS: DeptId[] = ['all', 'president', 'planning', 'pr', 'admin', 'translation', 'mission'];
+
+const NAV_ITEM = 'flex min-h-13 flex-col items-center justify-center gap-0.5 rounded-lg';
+const SIDE_ITEM =
+  'flex h-10 w-full items-center gap-2.5 rounded-lg px-3 text-sm font-medium text-slate-700 transition hover:bg-slate-100';
+
+/** 오늘이 학기 안에 있으면 이번 달, 아니면 학기의 첫 달을 엽니다. */
+function getDefaultMonth(term: Term | null | undefined, today: string): number {
+  if (!term) return 1;
+  const [year, month] = today.split('-').map(Number);
+  return term.year === year && term.months.includes(month) ? month : term.months[0] || 1;
+}
+
+const REFRESH_MS = 30_000;
+
+/** 오늘이 들어 있는 학기, 없으면 다가오는 학기, 그것도 없으면 마지막 학기입니다. */
+function getDefaultTerm(terms: Term[], today: string): Term | null {
+  const lastMonth = (t: Term) => `${t.year}-${String(Math.max(...t.months)).padStart(2, '0')}`;
+  const sorted = [...terms].sort((a, b) => lastMonth(a).localeCompare(lastMonth(b)));
+  return sorted.find((t) => lastMonth(t) >= today.slice(0, 7)) || sorted[sorted.length - 1] || null;
+}
 
 export function App() {
   const [session, setSession] = useState<AuthSession | null>(() => {
@@ -71,24 +91,26 @@ export function App() {
   });
 
   const [state, setState] = useState<ServerState | null>(null);
-  const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
+  const [loginMode, setLoginMode] = useState<'admin' | 'staff' | null>(null);
+  const [loginNotice, setLoginNotice] = useState('');
 
-  const [showTermGate, setShowTermGate] = useState<boolean>(() => {
+  // 보고 있는 기수. 사람마다 따로 기억하므로 다른 사람 화면에는 영향을 주지 않습니다.
+  const [termId, setTermId] = useState<string | null>(() => {
     try {
-      return !sessionStorage.getItem(TERM_GATE_KEY);
+      return sessionStorage.getItem(TERM_GATE_KEY);
     } catch {
-      return true;
+      return null;
     }
   });
   const [recommendOpen, setRecommendOpen] = useState(false);
   const [pinSetupOpen, setPinSetupOpen] = useState(false);
-  const [pendingGateTermId, setPendingGateTermId] = useState<string | null>(null);
 
   const [selectedMonth, setSelectedMonth] = useState<number>(1);
   const [selectedDept, setSelectedDept] = useState<DeptId>('all');
-  const [deptExpanded, setDeptExpanded] = useState<boolean>(false);
-  const [viewMode, setViewMode] = useState<'both' | 'calendar' | 'list'>('both');
+  const [viewMode, setViewMode] = useState<'calendar' | 'list'>('calendar');
+  const [selectedDate, setSelectedDate] = useState('');
+  const [taskQuery, setTaskQuery] = useState('');
   const [taskListScope, setTaskListScope] = useState<'all' | 'remaining'>('all');
   const [onlyMyTasks, setOnlyMyTasks] = useState<boolean>(true);
   const [mobileTab, setMobileTab] = useState<'calendar' | 'list'>('calendar');
@@ -107,13 +129,14 @@ export function App() {
     deviceOverride === 'mobile' || (deviceOverride === 'auto' && isSmallScreen);
 
   // Modals
-  const [loginOpen, setLoginOpen] = useState(false);
-  const [majorEventOpen, setMajorEventOpen] = useState(false);
+  /** new = 새로 등록, 일정 = 그 일정을 수정 */
+  const [eventModal, setEventModal] = useState<MajorEvent | 'new' | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [approvalOpen, setApprovalOpen] = useState(false);
   const [editWindowOpen, setEditWindowOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
-
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [detail, setDetail] = useState<{ task: TaskItem; note?: string } | null>(null);
   const [taskModal, setTaskModal] = useState<{
     open: boolean;
     mode: 'direct_create' | 'direct_edit' | 'request_create' | 'request_edit';
@@ -133,43 +156,101 @@ export function App() {
     selectedDepts: [...PUBLIC_DEPTS],
   });
 
-  const fetchState = useCallback(async (auth: AuthSession | null) => {
+  const chooseTerm = useCallback((id: string | null) => {
+    setTermId(id);
     try {
-      const data = await api.getState(auth);
-      // Reset local session & term gate once if DB was freshly reset
-      const RESET_MARKER = '2026-12-10-reset-1';
-      if (localStorage.getItem('ifriend_reset_marker') !== RESET_MARKER) {
-        localStorage.removeItem(SESSION_STORAGE_KEY);
-        sessionStorage.removeItem(TERM_GATE_KEY);
-        localStorage.setItem('ifriend_reset_marker', RESET_MARKER);
-        setSession(null);
-        setShowTermGate(true);
-      }
-      setState(data);
-      setErrorMsg('');
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '서버 연결에 실패했습니다.');
-    } finally {
-      setLoading(false);
+      if (id) sessionStorage.setItem(TERM_GATE_KEY, id);
+      else sessionStorage.removeItem(TERM_GATE_KEY);
+    } catch {
+      // 저장소를 못 쓰면 이 화면에서만 기억합니다.
     }
   }, []);
 
+  const updateSession = useCallback((auth: AuthSession | null) => {
+    setSession(auth);
+    if (auth) localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(auth));
+    else localStorage.removeItem(SESSION_STORAGE_KEY);
+  }, []);
+
+  const handleLogout = useCallback(
+    (notice = '') => {
+      updateSession(null);
+      chooseTerm(null);
+      setState(null);
+      setErrorMsg('');
+      setLoginNotice(notice);
+    },
+    [updateSession, chooseTerm]
+  );
+
+  // 먼저 보낸 요청의 늦은 응답이 최신 내용을 덮지 않도록 번호를 매깁니다.
+  const fetchSeq = useRef(0);
+  const fetchState = useCallback(
+    async (auth: AuthSession, background = false) => {
+      // 입력 중인 창의 내용이 새로고침으로 지워지지 않게, 창이 열려 있으면 건너뜁니다.
+      const isBusy = () => background && Boolean(document.querySelector('[role="dialog"]'));
+      if (isBusy()) return;
+      const seq = ++fetchSeq.current;
+      try {
+        const data = await api.getState(auth);
+        if (seq !== fetchSeq.current || isBusy()) return;
+        setState((prev) => (JSON.stringify(prev) === JSON.stringify(data) ? prev : data));
+        setErrorMsg('');
+      } catch (err) {
+        if (seq !== fetchSeq.current) return;
+        const message = err instanceof Error ? err.message : '서버 연결에 실패했습니다.';
+        if (err instanceof ApiError && err.status === 401) handleLogout(message);
+        else setErrorMsg(message);
+      }
+    },
+    [handleLogout]
+  );
+
+  // 로그인하면 불러오고, 화면을 보고 있는 동안 자동으로 새로고침합니다.
   useEffect(() => {
+    if (!session) {
+      fetchSeq.current++;
+      return;
+    }
     fetchState(session);
+    const refresh = () => {
+      if (document.visibilityState === 'visible') fetchState(session, true);
+    };
+    const timer = setInterval(refresh, REFRESH_MS);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, [fetchState, session]);
+
+  // 저장에 실패하면 입력하던 창은 그대로 두고 이유를 알려 줍니다.
+  useEffect(() => {
+    const onRejection = (e: PromiseRejectionEvent) => {
+      if (!(e.reason instanceof ApiError)) return;
+      e.preventDefault();
+      alert(e.reason.message);
+    };
+    window.addEventListener('unhandledrejection', onRejection);
+    return () => window.removeEventListener('unhandledrejection', onRejection);
+  }, []);
 
   const activeTerm = useMemo(() => {
     if (!state) return null;
-    return state.terms.find((t) => t.id === state.activeTermId) || state.terms[0] || null;
-  }, [state]);
+    return (
+      state.terms.find((t) => t.id === termId) || getDefaultTerm(state.terms, state.serverToday)
+    );
+  }, [state, termId]);
 
-  // Keep selectedMonth within activeTerm months (or adjacent prep month)
+  // 처음 열거나 기수를 바꾸면 이번 달을 먼저 보여 줍니다.
+  const shownTermId = useRef<string | null>(null);
   useEffect(() => {
-    if (!activeTerm) return;
-    if (!activeTerm.months.includes(selectedMonth)) {
-      setSelectedMonth(activeTerm.months[0]);
+    if (!activeTerm || !state) return;
+    if (shownTermId.current !== activeTerm.id || !activeTerm.months.includes(selectedMonth)) {
+      shownTermId.current = activeTerm.id;
+      setSelectedMonth(getDefaultMonth(activeTerm, state.serverToday));
     }
-  }, [activeTerm, selectedMonth]);
+  }, [activeTerm, state, selectedMonth]);
 
   const isPresident = session?.role === 'president';
   const isMemberOnly = session?.role === 'member';
@@ -328,109 +409,38 @@ export function App() {
   const isPartiallyAdopted =
     remainingPresetCount > 0 && remainingPresetCount < totalPresetCount;
 
-  const handleLoginSuccess = async (auth: AuthSession) => {
-    setSession(auth);
-    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(auth));
-
-    const requestedTermId = pendingGateTermId;
-    let resolvedTermId = requestedTermId;
-    if (requestedTermId === '27-2' && auth.role !== 'president') {
-      resolvedTermId = '28-1';
-      alert('27기 기록은 회장단만 확인할 수 있어 28기 화면으로 이동합니다.');
-    }
-
-    if (resolvedTermId) {
-      setPendingGateTermId(null);
-      try {
-        await api.setActiveTerm(resolvedTermId, auth);
-      } catch {
-        // ignore if already active or restricted
-      }
-      try {
-        sessionStorage.setItem(TERM_GATE_KEY, resolvedTermId);
-      } catch {
-        // ignore storage errors
-      }
-      setShowTermGate(false);
-    }
-
-    const fresh = await api.getState(auth);
-    setState(fresh);
-    const chosen = fresh.terms.find((t) => t.id === (resolvedTermId || fresh.activeTermId));
-    if (resolvedTermId && chosen) {
-      setSelectedMonth(resolvedTermId === '27-2' ? 11 : chosen.months[0] || 1);
-    }
-
-    if (auth.role === 'member') {
-      setOnlyMyTasks(true);
-      if (auth.memberDepartment && auth.memberDepartment !== 'all') {
-        setSelectedDept(auth.memberDepartment);
-      }
-      return;
-    }
-    if (auth.department !== 'all') {
-      setSelectedDept(auth.department);
-      return;
-    }
-    if (auth.role === 'president') {
-      const checkMonth = resolvedTermId
-        ? resolvedTermId === '27-2'
-          ? 11
-          : chosen?.months[0] || 1
-        : selectedMonth;
-      const prefix = chosen ? `${chosen.year}-${String(checkMonth).padStart(2, '0')}-` : '';
-      const emptyMonth = chosen
-        ? !fresh.majorEvents.some((e) => e.termId === chosen.id && e.date.startsWith(prefix)) &&
-          !fresh.tasks.some(
-            (t) =>
-              t.termId === chosen.id &&
-              (t.draftDate?.startsWith(prefix) || t.finalDate?.startsWith(prefix))
-          )
-        : isMonthEmpty;
-      if (!fresh.initialPinSetupDone) {
-        setPinSetupOpen(true);
-      } else if (chosen?.semester === 1 && emptyMonth) {
-        setTimeout(() => setRecommendOpen(true), 150);
-      }
-    }
+  const handleLoginSuccess = (auth: AuthSession) => {
+    setLoginMode(null);
+    setLoginNotice('');
+    chooseTerm(null);
+    shownTermId.current = null;
+    setOnlyMyTasks(true);
+    setSelectedDept(auth.department);
+    updateSession(auth);
   };
 
-  const handleSelectTermFromGate = async (termId: string) => {
-    // 미로그인 상태라면 기수 선택 즉시 로그인 창 먼저 띄우기 (로그인 성공 후 기수 활성화)
-    if (!session) {
-      setPendingGateTermId(termId);
-      setLoginOpen(true);
-      return;
-    }
-
-    if (termId === '27-2' && session.role !== 'president') {
-      alert('27기 기록은 회장단만 확인할 수 있습니다.');
-      return;
-    }
-
-    await api.setActiveTerm(termId, session);
-    const updated = await api.getState(session);
-    setState(updated);
-    const chosen = updated.terms.find((t) => t.id === termId);
-    const targetMonth = termId === '27-2' ? 11 : chosen?.months[0] || 1;
-    setSelectedMonth(targetMonth);
+  /** 회장단이 기수 선택 화면에서 고르면, 처음 준비할 일이 있을 때 이어서 엽니다. */
+  const handleSelectTermFromGate = (term: Term) => {
+    if (!state) return;
+    const month = getDefaultMonth(term, state.serverToday);
+    const prefix = `${term.year}-${String(month).padStart(2, '0')}-`;
+    chooseTerm(term.id);
+    shownTermId.current = term.id;
+    setSelectedMonth(month);
     setSelectedDept('all');
-
-    try {
-      sessionStorage.setItem(TERM_GATE_KEY, termId);
-    } catch {
-      // ignore storage errors
+    if (!state.initialPinSetupDone) {
+      setPinSetupOpen(true);
+      return;
     }
-    setShowTermGate(false);
-
-    if (chosen && chosen.semester === 1 && session.role === 'president') {
-      const prefix = `${chosen.year}-${String(targetMonth).padStart(2, '0')}-`;
-      const hasAny = updated.majorEvents.some(
-        (e) => e.termId === chosen.id && e.date.startsWith(prefix)
+    const isEmpty =
+      !state.majorEvents.some((e) => e.termId === term.id && e.date.startsWith(prefix)) &&
+      !state.tasks.some(
+        (t) =>
+          t.termId === term.id &&
+          (t.draftDate?.startsWith(prefix) || t.finalDate?.startsWith(prefix))
       );
-      if (!hasAny) {
-        setTimeout(() => setRecommendOpen(true), 200);
-      }
+    if (isEmpty && term.semester === 1 && getSemester1Preset(term.year, month)) {
+      setRecommendOpen(true);
     }
   };
 
@@ -453,8 +463,7 @@ export function App() {
         memberDepartment: undefined,
         label: '부원 (열람 전용)',
       };
-      setSession(updated);
-      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(updated));
+      updateSession(updated);
       return;
     }
     const nextDept: DeptId = picked.department === 'president' ? 'all' : picked.department;
@@ -464,31 +473,11 @@ export function App() {
       memberDepartment: nextDept,
       label: `${picked.name} (부원)`,
     };
-    setSession(updated);
-    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(updated));
+    updateSession(updated);
     setOnlyMyTasks(true);
     if (nextDept !== 'all') {
       setSelectedDept(nextDept);
     }
-  };
-
-  const handleLogout = () => {
-    setSession(null);
-    localStorage.removeItem(SESSION_STORAGE_KEY);
-    try {
-      sessionStorage.removeItem(TERM_GATE_KEY);
-    } catch {
-      // ignore
-    }
-    if (selectedDept === 'president') {
-      setSelectedDept('all');
-    }
-    setShowTermGate(true);
-  };
-
-  const handleSwitchTerm = async (termId: string) => {
-    await api.setActiveTerm(termId, session);
-    await fetchState(session);
   };
 
   const handleCreateMajorEvent = async (
@@ -497,6 +486,16 @@ export function App() {
   ) => {
     if (!session) return;
     await api.createMajorEvent(event, recommendedTasks, session);
+    await fetchState(session);
+  };
+
+  const handleUpdateMajorEvent = async (
+    id: string,
+    changes: Omit<MajorEvent, 'id' | 'termId'>,
+    moveTasks: boolean
+  ) => {
+    if (!session) return;
+    await api.updateMajorEvent(id, changes, moveTasks, session);
     await fetchState(session);
   };
 
@@ -566,37 +565,21 @@ export function App() {
     await fetchState(session);
   };
 
-  const openTaskEditOrRequest = (task: TaskItem) => {
-    if (isMemberOnly) {
+  /** 수정할 수 있으면 편집 창을, 아니면 이유와 함께 상세 내용을 보여 줍니다. */
+  const openTask = (task: TaskItem) => {
+    if (isPresident) {
+      setTaskModal({ open: true, mode: 'direct_edit', task, defaultDept: task.department });
       return;
     }
-    if (isPresident) {
-      setTaskModal({
-        open: true,
-        mode: 'direct_edit',
-        task,
-        defaultDept: task.department,
-      });
-    } else if (session && session.department === task.department) {
-      if (!isEditWindowOpen) {
-        alert(
-          currentEditWindow
-            ? `현재 ${selectedMonth}월 수정 요청 가능 기간(${currentEditWindow.startDate} ~ ${currentEditWindow.endDate})이 아닙니다.`
-            : `현재 ${selectedMonth}월 수정 요청 기간이 열려있지 않습니다.`
-        );
-        return;
+    if (isDeptHead && session?.department === task.department) {
+      if (isEditWindowOpen) {
+        setTaskModal({ open: true, mode: 'request_edit', task, defaultDept: task.department });
+      } else {
+        setDetail({ task, note: '지금은 수정 요청 기간이 아닙니다. 기간이 열리면 변경을 요청할 수 있습니다.' });
       }
-      setTaskModal({
-        open: true,
-        mode: 'request_edit',
-        task,
-        defaultDept: task.department,
-      });
-    } else if (!session) {
-      setLoginOpen(true);
-    } else {
-      alert('본인 소속 부서의 업무만 수정 요청할 수 있습니다.');
+      return;
     }
+    setDetail({ task });
   };
 
   const openTaskCreate = (dateStr?: string) => {
@@ -623,117 +606,127 @@ export function App() {
     }
   };
 
-  if (loading) {
+  if (!session) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm font-semibold text-slate-600">
-        아이프렌드 업무일정 서버에 연결 중...
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10 text-slate-900">
+        <div className="w-full max-w-sm">
+          <div className="text-center">
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-700">
+              <Calendar className="h-6 w-6" />
+            </div>
+            <h1 className="break-keep text-2xl font-bold tracking-tight text-slate-900">
+              아이프렌드 업무일정 관리
+            </h1>
+          </div>
+
+          {loginNotice && (
+            <p role="alert" className="mt-6 break-keep rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-950">
+              {loginNotice}
+            </p>
+          )}
+
+          <div className="mt-8 space-y-3">
+            <button
+              type="button"
+              onClick={() => setLoginMode('staff')}
+              className={`${BTN.primary} !h-14 w-full !text-base`}
+            >
+              로그인
+            </button>
+            <button
+              type="button"
+              onClick={() => setLoginMode('admin')}
+              className={`${BTN.secondary} !h-14 w-full !text-base`}
+            >
+              관리자로 로그인
+            </button>
+          </div>
+          <p className="mt-4 text-center text-sm text-slate-600">
+            부장·부원은 로그인, 회장단은 관리자로 로그인
+          </p>
+        </div>
+
+        {loginMode && (
+          <LoginModal
+            mode={loginMode}
+            onClose={() => setLoginMode(null)}
+            onSuccess={handleLoginSuccess}
+          />
+        )}
       </div>
     );
   }
 
   if (!state || !activeTerm) {
+    if (!errorMsg) {
+      return (
+        <div className="flex min-h-screen items-center justify-center bg-slate-50 text-base font-semibold text-slate-700">
+          일정을 불러오는 중...
+        </div>
+      );
+    }
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-slate-50 p-6 text-center">
-        <div className="text-base font-bold text-rose-700">서버 연결 오류</div>
-        <div className="text-xs text-slate-600">{errorMsg}</div>
-        <button
-          type="button"
-          onClick={() => fetchState(session)}
-          className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-bold text-white"
-        >
-          다시 시도
-        </button>
+        <div className="text-base font-bold text-rose-700">일정을 불러오지 못했습니다</div>
+        <div className="break-keep text-sm text-slate-700">{errorMsg}</div>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => handleLogout()} className={BTN.secondary}>
+            처음으로
+          </button>
+          <button type="button" onClick={() => fetchState(session)} className={BTN.primary}>
+            다시 시도
+          </button>
+        </div>
       </div>
     );
   }
 
-  if (showTermGate || !session) {
-    const term28 = state.terms.find((t) => t.id === '28-1');
-    const term27 = state.terms.find((t) => t.id === '27-2');
+  if (isPresident && !termId) {
+    const terms = [...state.terms].sort((a, b) => b.year - a.year || b.semester - a.semester);
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#FAFAFA] px-4 py-10 text-slate-900">
-        <div className="w-full max-w-2xl space-y-8">
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10 text-slate-900">
+        <div className="w-full max-w-2xl">
           <div className="text-center">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-900 text-amber-400 shadow-sm">
-              <Calendar className="h-6 w-6" />
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-              아이프렌드 업무일정 관리
-            </h1>
-            <p className="mt-2 text-sm text-slate-500">
-              시작할 기수를 선택해 주세요. 기수별로 맞춤 화면과 추천 일정을 안내해 드립니다.
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">기수 선택</h1>
+            <p className="mt-2 break-keep text-base text-slate-600">
+              이전 기수를 고르면 지난 일정을 참고할 수 있습니다.
             </p>
           </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {/* 28기 Card */}
-            {term28 && (
+          <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {terms.map((t, i) => (
               <button
+                key={t.id}
                 type="button"
-                onClick={() => handleSelectTermFromGate(term28.id)}
-                className="group flex flex-col justify-between rounded-2xl border-2 border-slate-900 bg-white p-6 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+                onClick={() => handleSelectTermFromGate(t)}
+                className={`rounded-2xl border bg-white p-6 text-left transition hover:bg-indigo-50 ${
+                  i === 0 ? 'border-indigo-400 ring-1 ring-indigo-300' : 'border-slate-200'
+                }`}
               >
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800 ring-1 ring-amber-200">
-                      <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-                      새 기수 시작
-                    </span>
-                    <span className="text-xs font-semibold text-slate-400">2027년 1학기</span>
-                  </div>
-                  <h2 className="mt-4 text-xl font-extrabold text-slate-900">
-                    28기 1학기 (1~6월)
-                  </h2>
-                </div>
-                <div className="mt-6 inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 group-hover:gap-2.5 transition-all">
-                  <span>28기 일정 바로 보기</span>
-                  <ArrowRight className="h-4 w-4" />
-                </div>
+                <span
+                  className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${
+                    i === 0 ? 'bg-indigo-100 text-indigo-900' : 'bg-slate-200 text-slate-800'
+                  }`}
+                >
+                  {i === 0 ? '최근 기수' : '이전 기수'}
+                </span>
+                <span className="mt-3 block text-xl font-bold text-slate-900">
+                  {t.name} {t.semester}학기
+                </span>
+                <span className="mt-1 block text-sm text-slate-600 tabular-nums">
+                  {t.year}년 {Math.min(...t.months)}~{Math.max(...t.months)}월
+                </span>
               </button>
-            )}
-
-            {/* 27기 Card (회장단 전용) */}
-            {term27 && (!session || isPresident) && (
-              <button
-                type="button"
-                onClick={() => handleSelectTermFromGate(term27.id)}
-                className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 text-left shadow-xs transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md"
-              >
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center rounded-full bg-slate-900 px-2.5 py-1 text-xs font-bold text-amber-300">
-                      🔒 회장단 전용
-                    </span>
-                    <span className="text-xs font-semibold text-slate-400">2026년 2학기</span>
-                  </div>
-                  <h2 className="mt-4 text-xl font-extrabold text-slate-900">
-                    27기 2학기 (8~12월)
-                  </h2>
-                </div>
-                <div className="mt-6 inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 group-hover:text-slate-900 group-hover:gap-2.5 transition-all">
-                  <span>회장단 로그인 후 열람</span>
-                  <ArrowRight className="h-4 w-4" />
-                </div>
-              </button>
-            )}
+            ))}
           </div>
+          <button
+            type="button"
+            onClick={() => handleLogout()}
+            className="mx-auto mt-6 flex h-10 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold text-slate-600 hover:bg-slate-100"
+          >
+            <LogOut className="h-4 w-4" />
+            로그아웃
+          </button>
         </div>
-
-        <LoginModal
-          open={loginOpen}
-          members={termMembers}
-          presidentOnly={pendingGateTermId === '27-2'}
-          notice={
-            pendingGateTermId === '27-2'
-              ? '27기 기록은 회장단만 확인할 수 있습니다. 회장단 접속코드로 로그인해 주세요.'
-              : undefined
-          }
-          onClose={() => {
-            setLoginOpen(false);
-            setPendingGateTermId(null);
-          }}
-          onSuccess={handleLoginSuccess}
-        />
       </div>
     );
   }
@@ -745,268 +738,285 @@ export function App() {
         ? ALL_WORK_DEPTS
         : WORK_DEPTS
       : [selectedDept];
+  const countForDept = (d: DeptId, tasks = monthTasks) =>
+    d === 'all' ? tasks.length : tasks.filter((t) => t.department === d).length;
+  const allCount = countForDept(selectedDept);
+  const remainingCount = countForDept(selectedDept, remainingMonthTasks);
+  const canRequestFor = (d: WorkDeptId) =>
+    !isPresident && session.department === d && isEditWindowOpen;
+
+  const canAddTask = isPresident || (isDeptHead && isEditWindowOpen);
+
+  // PC 달력 옆 패널: 고른 날짜가 이 달에 없으면 오늘(또는 1일)을 보여 줍니다.
+  const monthPrefix = `${activeTerm.year}-${String(selectedMonth).padStart(2, '0')}-`;
+  const panelDate = selectedDate.startsWith(monthPrefix)
+    ? selectedDate
+    : todayStr.startsWith(monthPrefix)
+      ? todayStr
+      : `${monthPrefix}01`;
+
+  const query = taskQuery.trim().toLowerCase();
+  const searchedTasks = query
+    ? filteredMonthTasks.filter((t) =>
+        [t.title, t.eventName, t.shortEventTag, t.assignee, t.memo].some((v) =>
+          v?.toLowerCase().includes(query)
+        )
+      )
+    : filteredMonthTasks;
+  const searchedDepts = query
+    ? deptsToShowInList.filter((d) => searchedTasks.some((t) => t.department === d))
+    : deptsToShowInList;
+
+  const monthTabs = (fill: boolean) => (
+    <Segmented
+      label="월 선택"
+      fill={fill}
+      plain
+      value={selectedMonth}
+      onChange={setSelectedMonth}
+      options={activeTerm.months.map((m) => ({ value: m, label: `${m}월` }))}
+    />
+  );
+
+  const scopeTabs = (fill: boolean) => (
+    <Segmented
+      label="업무 범위"
+      fill={fill}
+      value={taskListScope}
+      onChange={setTaskListScope}
+      options={[
+        { value: 'all', label: `전체 ${allCount}` },
+        { value: 'remaining', label: `남은 업무 ${remainingCount}` },
+      ]}
+    />
+  );
+
+  const memberFilter = isMemberOnly && (
+    <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3">
+      <label className="block">
+        <span className="mb-1.5 block text-sm font-semibold text-slate-700">내 이름</span>
+        <select
+          value={termMembers.find((m) => m.name === activeMemberName)?.id || ''}
+          onChange={(e) => handleChangeMemberProfile(e.target.value)}
+          className={INPUT_CLASS}
+        >
+          <option value="">전체 부원</option>
+          {termMembers
+            .filter((m) => m.department !== 'president')
+            .map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} ({DEPT_META[m.department as WorkDeptId].name})
+              </option>
+            ))}
+        </select>
+      </label>
+      <label className="flex min-h-8 cursor-pointer items-center gap-2 text-sm font-medium text-slate-800">
+        <input
+          type="checkbox"
+          checked={onlyMyTasks}
+          disabled={!activeMemberName}
+          onChange={(e) => setOnlyMyTasks(e.target.checked)}
+          className="h-4 w-4 accent-indigo-400"
+        />
+        내 담당 업무만 보기
+      </label>
+    </div>
+  );
+
+  const editWindowStatus = !isMemberOnly && (
+    <div className="flex items-center justify-between gap-2 px-3">
+      <div className="min-w-0">
+        <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-800">
+          {isEditWindowOpen ? (
+            <Unlock className="h-4 w-4 shrink-0 text-emerald-700" />
+          ) : (
+            <Lock className="h-4 w-4 shrink-0 text-slate-500" />
+          )}
+          수정 요청 {isEditWindowOpen ? '가능' : '닫힘'}
+        </div>
+        <div className="mt-0.5 text-xs text-slate-600 tabular-nums">
+          {currentEditWindow
+            ? `${formatDateDow(currentEditWindow.startDate)} ~ ${formatDateDow(currentEditWindow.endDate)}`
+            : '설정된 기간 없음'}
+        </div>
+      </div>
+      {isPresident && (
+        <button
+          type="button"
+          onClick={() => setEditWindowOpen(true)}
+          aria-label="수정 요청 기간 변경"
+          className="h-9 shrink-0 rounded-lg px-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+        >
+          변경
+        </button>
+      )}
+    </div>
+  );
+
+  const offlineNotice = errorMsg && (
+    <div
+      role="status"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-950"
+    >
+      <p className="min-w-0 flex-1 basis-60 break-keep">
+        <strong className="block">최신 일정을 불러오지 못해 마지막 내용을 보여 드리고 있습니다.</strong>
+        연결되면 자동으로 다시 불러옵니다.
+      </p>
+      <button type="button" onClick={() => fetchState(session)} className={BTN.secondary}>
+        지금 다시 시도
+      </button>
+    </div>
+  );
+
+  const recommendBanner = isPresident && remainingMonthPreset && (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-indigo-50 px-4 py-3">
+      <div className="min-w-0 flex-1 basis-60">
+        <h2 className="text-sm font-bold text-slate-900">
+          {isPartiallyAdopted
+            ? `아직 채택하지 않은 추천 일정이 ${remainingPresetCount}건 있습니다`
+            : remainingMonthPreset.headline}
+        </h2>
+        <p className="text-sm text-slate-600">
+          주요 일정 {remainingMonthPreset.majorEvents.length}건, 부서 업무{' '}
+          {remainingMonthPreset.tasks.length}건
+        </p>
+      </div>
+      <button type="button" onClick={() => setRecommendOpen(true)} className={BTN.secondary}>
+        추천 일정 확인
+      </button>
+    </div>
+  );
+
+  // 부원이 '내 담당 업무만'을 켰는데 배정된 업무가 없을 때
+  const noMyTasks = isMemberOnly &&
+    onlyMyTasks &&
+    activeMemberName &&
+    monthTasks.length === 0 && (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-100 px-4 py-3">
+        <p className="break-keep text-sm text-slate-800">
+          {selectedMonth}월에 {activeMemberName} 님이 맡은 업무가 아직 없습니다.
+        </p>
+        <button type="button" onClick={() => setOnlyMyTasks(false)} className={BTN.secondary}>
+          전체 업무 보기
+        </button>
+      </div>
+    );
+
+  const noRemaining = taskListScope === 'remaining' && remainingCount === 0 && (
+    <div className="rounded-xl border border-slate-200 bg-white px-5 py-10 text-center">
+      <p className="mb-4 text-sm text-slate-700">
+        {selectedMonth}월에는 오늘({formatDateDow(todayStr)}) 이후 남은 업무가 없습니다.
+      </p>
+      <button type="button" onClick={() => setTaskListScope('all')} className={BTN.secondary}>
+        전체 업무 {allCount}건 보기
+      </button>
+    </div>
+  );
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] text-slate-900">
+    <div className="min-h-screen bg-slate-50 text-slate-900 md:bg-white">
       {/* Main Interactive App (Hidden during Print) */}
       <div className="no-print">
         {isMobileUI ? (
           /* ===================== MOBILE VERSION ===================== */
           <div
             className={
-              !isSmallScreen
-                ? 'mx-auto min-h-screen w-full max-w-[420px] overflow-x-hidden border-x border-slate-200 bg-[#FAFAFA] shadow-xl'
-                : 'min-h-screen w-full overflow-x-hidden bg-[#FAFAFA]'
+              isSmallScreen
+                ? 'min-h-screen w-full'
+                : 'mx-auto min-h-screen w-full max-w-[420px] border-x border-slate-200 bg-slate-50 shadow-xl'
             }
           >
-            {/* Mobile Sticky Top Header */}
-            <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 px-3 py-2.5 backdrop-blur-md">
-              <div className="flex items-center justify-between gap-1.5">
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowTermGate(true)}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-amber-400"
-                    title="기수 선택 화면으로"
-                  >
-                    <Calendar className="h-4 w-4" />
-                  </button>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-bold leading-tight text-slate-900">
-                      아이프렌드
-                    </div>
-                    <select
-                      value={activeTerm.id}
-                      onChange={(e) => handleSwitchTerm(e.target.value)}
-                      className="mt-0.5 max-w-full truncate rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700"
-                    >
-                      {state.terms.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name} {t.semester}학기 ({t.year})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1">
-                  {!isSmallScreen && (
-                    <button
-                      type="button"
-                      onClick={() => setDeviceOverride('pc')}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                      title="PC 버전으로 전환"
-                    >
-                      <Monitor className="h-3.5 w-3.5" />
-                      PC
-                    </button>
-                  )}
-
-                  {isPresident && (
-                    <button
-                      type="button"
-                      onClick={() => setSettingsOpen(true)}
-                      className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600"
-                      title="설정"
-                    >
-                      <Settings className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-
-                  {session ? (
-                    <button
-                      type="button"
-                      onClick={handleLogout}
-                      className="inline-flex max-w-[84px] items-center gap-1 rounded-lg bg-slate-100 px-2 py-1.5 text-[11px] font-semibold text-slate-800"
-                      title="로그아웃"
-                    >
-                      <span className="truncate">{session.memberName || session.label}</span>
-                      <LogOut className="h-3 w-3 shrink-0 text-slate-500" />
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setLoginOpen(true)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white"
-                    >
-                      <LogIn className="h-3 w-3" />
-                      접속
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Mobile Month Pills — Single Compact Row */}
-              <div
-                className="mt-2 grid gap-1 rounded-xl bg-slate-100 p-1"
-                style={{
-                  gridTemplateColumns: `repeat(${activeTerm.months.length}, minmax(0, 1fr))`,
-                }}
-              >
-                {activeTerm.months.map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => setSelectedMonth(m)}
-                    className={`rounded-lg py-1.5 text-xs font-bold transition ${
-                      selectedMonth === m
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-500'
-                    }`}
-                  >
-                    {m}월
-                  </button>
-                ))}
-              </div>
-            </header>
-
-            {/* Mobile Scrollable Content */}
-            <main className="space-y-3 px-3 pb-24 pt-3">
-              {/* Mobile Collapsible Department Selector */}
-              <div className="rounded-xl border border-slate-200/80 bg-white">
+            <header className="sticky top-0 z-30 space-y-2 border-b border-slate-200 bg-white px-3 py-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setDeptExpanded((prev) => !prev)}
-                  className="flex w-full items-center justify-between px-3 py-2 text-xs font-semibold text-slate-700"
+                  disabled={!isPresident}
+                  onClick={() => chooseTerm(null)}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-indigo-100 text-indigo-700"
+                  aria-label={isPresident ? '기수 선택 화면으로' : '아이프렌드 일정'}
                 >
-                  <span className="inline-flex items-center gap-2">
-                    <span className="text-slate-400">부서</span>
-                    <span
-                      className="h-2 w-2 rounded-full"
-                      style={{ backgroundColor: DEPT_META[selectedDept].accentHex }}
-                    />
-                    <span className="font-bold text-slate-900">{DEPT_META[selectedDept].name}</span>
-                  </span>
-                  {deptExpanded ? (
-                    <ChevronDown className="h-4 w-4 text-slate-400" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4 text-slate-400" />
-                  )}
+                  <Calendar className="h-5 w-5" />
                 </button>
-                {deptExpanded && (
-                  <div className="grid grid-cols-3 gap-1.5 border-t border-slate-100 p-2">
-                    {visibleDepts.map((d) => {
-                      const meta = DEPT_META[d];
-                      const isActive = selectedDept === d;
-                      return (
-                        <button
-                          key={d}
-                          type="button"
-                          onClick={() => {
-                            setSelectedDept(d);
-                            setDeptExpanded(false);
-                          }}
-                          className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition ${
-                            isActive
-                              ? 'bg-slate-900 text-white shadow-xs'
-                              : 'border border-slate-200/80 bg-slate-50/70 text-slate-600'
-                          }`}
-                        >
-                          <span
-                            className="h-2 w-2 shrink-0 rounded-full"
-                            style={{ backgroundColor: meta.accentHex }}
-                          />
-                          <span className="truncate">{meta.name}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                <select
+                  value={activeTerm.id}
+                  onChange={(e) => chooseTerm(e.target.value)}
+                  aria-label="기수 선택"
+                  className="h-11 min-w-0 flex-1 truncate rounded-lg bg-white px-1.5 text-base font-bold text-slate-900"
+                >
+                  {state.terms.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} {t.semester}학기 ({t.year})
+                    </option>
+                  ))}
+                </select>
+                {!isSmallScreen && (
+                  <button
+                    type="button"
+                    onClick={() => setDeviceOverride('pc')}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100"
+                    aria-label="PC 화면으로 전환"
+                    title="PC 화면으로 전환"
+                  >
+                    <Monitor className="h-5 w-5" />
+                  </button>
                 )}
-              </div>
-
-              {/* Mobile Member Personal Filter Bar */}
-              {isMemberOnly && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs">
-                  <div className="flex items-center gap-1.5">
-                    <User className="h-3.5 w-3.5 text-blue-600" />
-                    <select
-                      value={termMembers.find((m) => m.name === activeMemberName)?.id || ''}
-                      onChange={(e) => handleChangeMemberProfile(e.target.value)}
-                      className="rounded-lg border border-blue-200 bg-white px-2 py-1 text-xs font-bold text-slate-800"
-                    >
-                      <option value="">전체 부원</option>
-                      {termMembers
-                        .filter((m) => m.department !== 'president')
-                        .map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name} ({DEPT_META[m.department as WorkDeptId].shortName})
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 font-bold text-blue-900">
-                    <input
-                      type="checkbox"
-                      checked={onlyMyTasks}
-                      disabled={!activeMemberName}
-                      onChange={(e) => setOnlyMyTasks(e.target.checked)}
-                      className="h-3.5 w-3.5 rounded"
-                    />
-                    내 일정만
-                  </label>
-                </div>
-              )}
-
-              {/* Edit Window Status Strip (Hidden for read-only member) */}
-              {!isMemberOnly && (
-              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2 text-[11px]">
-                <div className="flex items-center gap-1.5 font-semibold text-slate-700">
-                  {isEditWindowOpen ? (
-                    <Unlock className="h-3.5 w-3.5 text-emerald-600" />
-                  ) : (
-                    <Lock className="h-3.5 w-3.5 text-slate-400" />
-                  )}
-                  <span>
-                    수정 요청:{' '}
-                    {currentEditWindow
-                      ? `${currentEditWindow.startDate.slice(5)}~${currentEditWindow.endDate.slice(5)}${
-                          currentEditWindow.forceOpen ? ' (열림)' : ''
-                        }`
-                      : '잠금'}
-                  </span>
-                </div>
                 {isPresident && (
                   <button
                     type="button"
-                    onClick={() => setEditWindowOpen(true)}
-                    className="rounded-lg bg-blue-50 px-2 py-0.5 font-bold text-blue-700"
+                    onClick={() => setSettingsOpen(true)}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-600 active:bg-slate-100"
+                    aria-label="설정"
                   >
-                    기간 설정
+                    <Settings className="h-5 w-5" />
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => handleLogout()}
+                  className="inline-flex h-11 max-w-[112px] shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-slate-700 active:bg-slate-100"
+                  aria-label={`${session.memberName || session.label} 로그아웃`}
+                >
+                  <span className="truncate">{session.memberName || session.label}</span>
+                  <LogOut className="h-4 w-4 shrink-0" />
+                </button>
               </div>
-              )}
+              {monthTabs(true)}
+            </header>
 
-              {/* Mobile 26th-Based Recommendation Banner (회장단 전용 · 미채택 일정 남았을 때 표시) */}
-              {isPresident && remainingMonthPreset && (
-                <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs">
-                  <div className="flex items-center gap-1.5 font-bold text-amber-900">
-                    <Sparkles className="h-4 w-4 text-amber-500" />
-                    {isPartiallyAdopted
-                      ? `미채택 추천 일정 ${remainingPresetCount}건 남음`
-                      : selectedMonth === 1
-                      ? '28기 1월 회장단 초기 세팅 추천 일정'
-                      : `26기 기반 · ${selectedMonth}월 추천 일정 준비됨`}
-                  </div>
-                  <p className="mt-1 text-[11px] text-amber-800/90">
-                    {isPartiallyAdopted
-                      ? `주요 일정 ${remainingMonthPreset.majorEvents.length}건 · 업무 ${remainingMonthPreset.tasks.length}건이 남아 있습니다.`
-                      : remainingMonthPreset.headline}
-                  </p>
+            <main className="space-y-3 px-3 pb-28 pt-3">
+              <div
+                role="group"
+                aria-label="부서 선택"
+                className="-mx-3 flex gap-2 overflow-x-auto px-3 [scrollbar-width:none]"
+              >
+                {visibleDepts.map((d) => (
                   <button
+                    key={d}
                     type="button"
-                    onClick={() => setRecommendOpen(true)}
-                    className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-slate-900 py-2 text-xs font-bold text-white"
+                    aria-pressed={selectedDept === d}
+                    onClick={() => setSelectedDept(d)}
+                    className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-sm font-semibold ${
+                      selectedDept === d
+                        ? 'border-indigo-400 bg-indigo-200 text-indigo-950'
+                        : 'border-slate-300 bg-white text-slate-700'
+                    }`}
                   >
-                    <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-                    {isPartiallyAdopted
-                      ? `남은 추천 일정 ${remainingPresetCount}건 확인하기`
-                      : `${selectedMonth}월 추천 일정 확인하고 채택하기`}
+                    {selectedDept !== d && (
+                      <span
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: DEPT_META[d].accentHex }}
+                      />
+                    )}
+                    {DEPT_META[d].name}
                   </button>
-                </div>
-              )}
+                ))}
+              </div>
 
-              {/* Main Mobile Tab Content */}
+              {offlineNotice}
+              {memberFilter}
+              {noMyTasks}
+              {recommendBanner}
+
               {mobileTab === 'calendar' ? (
                 <MobileCalendarView
                   year={activeTerm.year}
@@ -1016,676 +1026,285 @@ export function App() {
                   tasks={displayTermTasks}
                   feedbackSourceTasks={termTasks}
                   members={termMembers}
-                  canAddTask={
-                    isPresident ||
-                    (isDeptHead && isEditWindowOpen)
-                  }
-                  onSelectTask={isMemberOnly ? undefined : openTaskEditOrRequest}
+                  today={todayStr}
+                  canAddTask={canAddTask}
+                  onSelectTask={openTask}
+                  onSelectEvent={isPresident ? setEventModal : undefined}
                   onAddTaskOnDate={isMemberOnly ? undefined : (d) => openTaskCreate(d)}
                 />
               ) : (
-                <div className="space-y-3">
-                  {/* Mobile Remaining vs All Toggle */}
-                  <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-white px-3 py-2">
-                    <span className="text-xs font-bold text-slate-700">
-                      {selectedMonth}월 업무표
-                    </span>
-                    <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-bold">
-                      <button
-                        type="button"
-                        onClick={() => setTaskListScope('all')}
-                        className={`rounded-md px-2.5 py-1 transition ${
-                          taskListScope === 'all'
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'text-slate-500'
-                        }`}
-                      >
-                        전체 ({monthTasks.length})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setTaskListScope('remaining')}
-                        className={`rounded-md px-2.5 py-1 transition ${
-                          taskListScope === 'remaining'
-                            ? 'bg-white text-blue-700 shadow-xs'
-                            : 'text-slate-500'
-                        }`}
-                      >
-                        남은 일정 ({remainingMonthTasks.length})
-                      </button>
-                    </div>
-                  </div>
-
-                  {taskListScope === 'remaining' && filteredMonthTasks.length === 0 ? (
-                    <div className="rounded-2xl border border-slate-200/80 bg-white px-4 py-8 text-center">
-                      <p className="text-xs font-semibold text-slate-600">
-                        {selectedMonth}월에는 오늘({todayStr}) 이후 남은 일정이 없습니다.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setTaskListScope('all')}
-                        className="mt-3 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-bold text-white"
-                      >
-                        전체 일정 ({monthTasks.length}건) 보기
-                      </button>
-                    </div>
-                  ) : (
+                <>
+                  {scopeTabs(true)}
+                  {noRemaining ||
                     deptsToShowInList.map((dept) => (
                       <MobileTaskCardList
                         key={dept}
                         department={dept}
                         tasks={filteredMonthTasks}
+                        today={todayStr}
                         canDirectEdit={isPresident}
-                        canRequestEdit={
-                          !isPresident &&
-                          Boolean(session) &&
-                          session?.department === dept &&
-                          isEditWindowOpen
-                        }
-                        onEditTask={openTaskEditOrRequest}
+                        canRequestEdit={canRequestFor(dept)}
+                        onEditTask={openTask}
                         onDeleteTask={handleDirectDeleteTask}
-                        onRequestChange={openTaskEditOrRequest}
+                        onRequestChange={openTask}
                       />
-                    ))
-                  )}
-                </div>
+                    ))}
+                </>
               )}
+              {editWindowStatus}
+              <button
+                type="button"
+                onClick={() => setGuideOpen(true)}
+                className="flex h-11 w-full items-center justify-center gap-1.5 text-sm font-semibold text-slate-600"
+              >
+                <CircleHelp className="h-4 w-4" />
+                이용 방법
+              </button>
             </main>
 
-            {/* Mobile Fixed Bottom Navigation Bar */}
             <nav
-              className={`safe-bottom fixed bottom-0 z-30 border-t border-slate-200 bg-white/95 px-2 pt-1.5 backdrop-blur-md ${
-                !isSmallScreen
-                  ? 'left-1/2 w-full max-w-[420px] -translate-x-1/2'
-                  : 'inset-x-0'
-              }`}
+              aria-label="주요 메뉴"
+              className={`safe-bottom fixed bottom-0 z-30 grid border-t border-slate-200 bg-white px-2 pt-1 text-xs font-semibold ${
+                isMemberOnly ? 'grid-cols-3' : 'grid-cols-5'
+              } ${isSmallScreen ? 'inset-x-0' : 'left-1/2 w-full max-w-[420px] -translate-x-1/2'}`}
             >
-              <div
-                className={`grid items-center text-[10px] font-bold ${
-                  isMemberOnly ? 'grid-cols-3' : 'grid-cols-5'
-                }`}
+              <button
+                type="button"
+                aria-pressed={mobileTab === 'calendar'}
+                onClick={() => setMobileTab('calendar')}
+                className={`${NAV_ITEM} ${mobileTab === 'calendar' ? 'text-indigo-700' : 'text-slate-600'}`}
               >
-                <button
-                  type="button"
-                  onClick={() => setMobileTab('calendar')}
-                  className={`flex flex-col items-center gap-0.5 py-1 ${
-                    mobileTab === 'calendar' ? 'text-blue-600' : 'text-slate-400'
-                  }`}
-                >
-                  <Calendar className="h-5 w-5" />
-                  <span>달력</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setMobileTab('list')}
-                  className={`flex flex-col items-center gap-0.5 py-1 ${
-                    mobileTab === 'list' ? 'text-blue-600' : 'text-slate-400'
-                  }`}
-                >
-                  <ClipboardList className="h-5 w-5" />
-                  <span>업무표</span>
-                </button>
-
-                {!isMemberOnly && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isPresident) {
-                          setMajorEventOpen(true);
-                        } else if (isDeptHead) {
-                          openTaskCreate();
-                        } else {
-                          setLoginOpen(true);
-                        }
-                      }}
-                      className="flex flex-col items-center justify-center"
-                    >
-                      <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-md active:scale-95">
-                        {isPresident ? (
-                          <CalendarPlus className="h-5 w-5" />
-                        ) : (
-                          <Plus className="h-5 w-5" />
-                        )}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => (session ? setApprovalOpen(true) : setLoginOpen(true))}
-                      className="relative flex flex-col items-center gap-0.5 py-1 text-slate-500"
-                    >
-                      <Inbox className="h-5 w-5" />
-                      <span>{isPresident ? '요청함' : '내 요청'}</span>
-                      {pendingCount > 0 && (
-                        <span className="absolute right-3 top-0.5 rounded-full bg-rose-500 px-1.5 text-[9px] font-extrabold text-white">
-                          {pendingCount}
-                        </span>
-                      )}
-                    </button>
-                  </>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setPrintOpen(true)}
-                  className="flex flex-col items-center gap-0.5 py-1 text-slate-500"
-                >
-                  <Printer className="h-5 w-5" />
-                  <span>PDF</span>
-                </button>
-              </div>
-            </nav>
-          </div>
-        ) : (
-          /* ===================== PC VERSION (Notion / Linear Minimal) ===================== */
-          <div className="flex min-h-screen bg-[#FAFAFA]">
-            {/* Left Sidebar */}
-            <aside className="sticky top-0 flex h-screen w-64 shrink-0 flex-col border-r border-slate-200/80 bg-[#FBFBFB]">
-              {/* Workspace Brand & Term */}
-              <div className="border-b border-slate-200/70 px-4 py-4">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-amber-400">
-                    <Calendar className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-bold tracking-tight text-slate-900">
-                      아이프렌드 일정
-                    </div>
-                    <div className="text-[11px] text-slate-400">i-Friend Workspace</div>
-                  </div>
-                </div>
-
-                <div className="mt-3 flex items-center gap-1.5">
-                  <select
-                    value={activeTerm.id}
-                    onChange={(e) => handleSwitchTerm(e.target.value)}
-                    className="min-w-0 flex-1 rounded-lg border border-slate-200/90 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-slate-300 focus:border-slate-400 focus:outline-none"
-                  >
-                    {state.terms.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} {t.semester}학기 ({t.year}년)
-                      </option>
-                    ))}
-                  </select>
+                <Calendar className="h-5 w-5" />
+                달력
+              </button>
+              <button
+                type="button"
+                aria-pressed={mobileTab === 'list'}
+                onClick={() => setMobileTab('list')}
+                className={`${NAV_ITEM} ${mobileTab === 'list' ? 'text-indigo-700' : 'text-slate-600'}`}
+              >
+                <ClipboardList className="h-5 w-5" />
+                업무표
+              </button>
+              {!isMemberOnly && (
+                <>
                   <button
                     type="button"
-                    onClick={() => setShowTermGate(true)}
-                    className="shrink-0 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-                    title="기수 선택 화면으로"
+                    onClick={() => (isPresident ? setEventModal('new') : openTaskCreate())}
+                    className={`${NAV_ITEM} text-slate-600`}
                   >
-                    홈
+                    <span className="flex h-7 w-11 items-center justify-center rounded-full bg-indigo-200 text-indigo-950">
+                      <Plus className="h-5 w-5" />
+                    </span>
+                    {isPresident ? '일정 등록' : '추가 요청'}
                   </button>
-                </div>
-              </div>
-
-              {/* Scrollable Sidebar Body */}
-              <div className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
-                {/* Member Personal Filter Card (PC Sidebar) */}
-                {isMemberOnly && (
-                  <div className="rounded-xl border border-blue-200/80 bg-blue-50/50 p-3">
-                    <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-blue-900">
-                      <User className="h-3.5 w-3.5 text-blue-600" />
-                      내 일정 필터
-                    </div>
-                    <select
-                      value={termMembers.find((m) => m.name === activeMemberName)?.id || ''}
-                      onChange={(e) => handleChangeMemberProfile(e.target.value)}
-                      className="w-full rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-blue-500 focus:outline-none"
-                    >
-                      <option value="">전체 부원 보기</option>
-                      {termMembers
-                        .filter((m) => m.department !== 'president')
-                        .map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name} ({DEPT_META[m.department as WorkDeptId].name})
-                          </option>
-                        ))}
-                    </select>
-                    <label className="mt-2.5 flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
-                      <input
-                        type="checkbox"
-                        checked={onlyMyTasks}
-                        disabled={!activeMemberName}
-                        onChange={(e) => setOnlyMyTasks(e.target.checked)}
-                        className="h-3.5 w-3.5 rounded border-slate-300"
-                      />
-                      <span>{activeMemberName ? `${activeMemberName} 담당만 보기` : '내 일정만 보기'}</span>
-                    </label>
-                  </div>
-                )}
-
-                {/* Month Selector */}
-                <div>
-                  <div className="mb-2 px-2 text-[11px] font-semibold text-slate-400">
-                    {activeTerm.semester}학기 월 선택
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {activeTerm.months.map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setSelectedMonth(m)}
-                        className={`rounded-lg py-1.5 text-xs font-semibold transition ${
-                          selectedMonth === m
-                            ? 'bg-slate-900 text-white shadow-xs'
-                            : 'bg-white text-slate-600 ring-1 ring-slate-200/80 hover:bg-slate-100 hover:text-slate-900'
-                        }`}
-                      >
-                        {m}월
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Collapsible Departments */}
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setDeptExpanded((prev) => !prev)}
-                    className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left transition hover:bg-slate-100"
-                  >
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
-                      {deptExpanded ? (
-                        <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
-                      ) : (
-                        <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
-                      )}
-                      부서별 보기
-                    </span>
-                    {!deptExpanded && (
-                      <span className="inline-flex items-center gap-1.5 rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-800 ring-1 ring-slate-200/80">
-                        <span
-                          className="h-1.5 w-1.5 rounded-full"
-                          style={{ backgroundColor: DEPT_META[selectedDept].accentHex }}
-                        />
-                        {DEPT_META[selectedDept].name}
-                      </span>
-                    )}
-                  </button>
-                  {deptExpanded && (
-                    <div className="mt-1 space-y-0.5">
-                      {visibleDepts.map((d) => {
-                        const meta = DEPT_META[d];
-                        const isActive = selectedDept === d;
-                        const isMyDept = userDept === d;
-                        const count =
-                          d === 'all'
-                            ? monthTasks.length
-                            : monthTasks.filter((t) => t.department === d).length;
-                        return (
-                          <button
-                            key={d}
-                            type="button"
-                            onClick={() => setSelectedDept(d)}
-                            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] transition ${
-                              isActive
-                                ? 'bg-slate-200/70 font-semibold text-slate-900'
-                                : 'font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2.5">
-                              <span
-                                className="h-2 w-2 rounded-full"
-                                style={{ backgroundColor: meta.accentHex }}
-                              />
-                              <span>{meta.name}</span>
-                              {isMyDept && (
-                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                                  MY
-                                </span>
-                              )}
-                            </span>
-                            <span className="text-xs text-slate-400 tabular-nums">{count}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {/* Fixed Major Events for this month */}
-                <div>
-                  <div className="mb-2 flex items-center justify-between px-2">
-                    <span className="text-[11px] font-semibold text-slate-400">
-                      {selectedMonth}월 주요 일정
-                    </span>
-                    {isPresident && (
-                      <button
-                        type="button"
-                        onClick={() => setMajorEventOpen(true)}
-                        className="text-[11px] font-semibold text-blue-600 hover:underline"
-                      >
-                        + 픽스
-                      </button>
-                    )}
-                  </div>
-                  {monthMajorEvents.length === 0 ? (
-                    <div className="px-2 text-xs text-slate-400">등록된 주요 일정 없음</div>
-                  ) : (
-                    <div className="space-y-1">
-                      {monthMajorEvents.map((ev) => (
-                        <div
-                          key={ev.id}
-                          className="group flex items-center justify-between rounded-lg px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-100"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate font-medium text-slate-800">{ev.title}</div>
-                            <div className="text-[11px] text-slate-400 tabular-nums">
-                              {ev.date.slice(5)}
-                              {ev.endDate ? ` ~ ${ev.endDate.slice(5)}` : ''}
-                            </div>
-                          </div>
-                          {isPresident && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteMajorEvent(ev)}
-                              className="rounded p-1 text-slate-300 opacity-0 transition hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100"
-                              title="삭제"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Monthly Edit Window Status (Hidden for read-only member) */}
-                {!isMemberOnly && (
-                <div className="rounded-xl border border-slate-200/80 bg-white p-3">
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                      {isEditWindowOpen ? (
-                        <Unlock className="h-3.5 w-3.5 text-emerald-600" />
-                      ) : (
-                        <Lock className="h-3.5 w-3.5 text-slate-400" />
-                      )}
-                      수정 요청 기간
-                    </span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        isEditWindowOpen
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-slate-100 text-slate-500'
-                      }`}
-                    >
-                      {isEditWindowOpen ? '열림' : '잠금'}
-                    </span>
-                  </div>
-                  <div className="mt-1.5 text-[11px] text-slate-500 tabular-nums">
-                    {currentEditWindow
-                      ? `${currentEditWindow.startDate} ~ ${currentEditWindow.endDate}`
-                      : '설정된 기간 없음'}
-                  </div>
-                  {isPresident && (
-                    <button
-                      type="button"
-                      onClick={() => setEditWindowOpen(true)}
-                      className="mt-2 inline-flex w-full items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100"
-                    >
-                      <CalendarClock className="h-3 w-3" />
-                      기간 설정
-                    </button>
-                  )}
-                </div>
-                )}
-              </div>
-
-              {/* Sidebar Footer: Requests, Settings, Auth, Mobile Preview */}
-              <div className="space-y-1.5 border-t border-slate-200/70 p-3">
-                {session && !isMemberOnly && (
                   <button
                     type="button"
                     onClick={() => setApprovalOpen(true)}
-                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-100"
+                    className={`${NAV_ITEM} relative text-slate-600`}
                   >
-                    <span className="inline-flex items-center gap-2">
-                      <Inbox className="h-3.5 w-3.5 text-slate-500" />
-                      {isPresident ? '수정 요청함' : '내 요청 현황'}
-                    </span>
+                    <Inbox className="h-5 w-5" />
+                    {isPresident ? '요청함' : '내 요청'}
                     {pendingCount > 0 && (
-                      <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                      <span className="absolute left-1/2 top-0.5 ml-1.5 min-w-5 rounded-full bg-rose-200 px-1 text-center text-xs font-bold leading-5 text-rose-950">
+                        {pendingCount}
+                      </span>
+                    )}
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setPrintOpen(true)}
+                className={`${NAV_ITEM} text-slate-600`}
+              >
+                <Printer className="h-5 w-5" />
+                PDF
+              </button>
+            </nav>
+          </div>
+        ) : (
+          /* ===================== PC VERSION ===================== */
+          <div className="flex h-screen overflow-hidden">
+            <aside className="flex h-full w-60 shrink-0 flex-col border-r border-slate-200 bg-white">
+              <div className="space-y-3 border-b border-slate-200 p-4">
+                <button
+                  type="button"
+                  disabled={!isPresident}
+                  onClick={() => chooseTerm(null)}
+                  className="flex w-full items-center gap-2.5 rounded-lg text-left"
+                  title={isPresident ? '기수 선택 화면으로' : undefined}
+                >
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-100 text-indigo-700">
+                    <Calendar className="h-5 w-5" />
+                  </span>
+                  <span className="text-base font-bold tracking-tight text-slate-900">
+                    아이프렌드 일정
+                  </span>
+                </button>
+                <select
+                  value={activeTerm.id}
+                  onChange={(e) => chooseTerm(e.target.value)}
+                  aria-label="기수 선택"
+                  className={`${INPUT_CLASS} font-semibold`}
+                >
+                  {state.terms.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} {t.semester}학기 ({t.year}년)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex-1 space-y-6 overflow-y-auto p-3">
+                {memberFilter}
+
+                <nav aria-label="부서 선택" className="space-y-1">
+                  <h2 className="mb-1 px-3 text-xs font-semibold text-slate-600">부서</h2>
+                  {visibleDepts.map((d) => {
+                    const isActive = selectedDept === d;
+                    return (
+                      <button
+                        key={d}
+                        type="button"
+                        aria-pressed={isActive}
+                        onClick={() => setSelectedDept(d)}
+                        className={`flex h-10 w-full items-center gap-2.5 rounded-lg px-3 text-sm transition ${
+                          isActive
+                            ? 'bg-indigo-50 font-bold text-indigo-700'
+                            : 'font-medium text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        <span
+                          className="h-2.5 w-2.5 rounded-full"
+                          style={{ backgroundColor: DEPT_META[d].accentHex }}
+                        />
+                        {DEPT_META[d].name}
+                        {userDept === d && (
+                          <span className="rounded bg-slate-200 px-1.5 text-xs font-semibold text-slate-700">
+                            내 부서
+                          </span>
+                        )}
+                        <span className="ml-auto text-sm font-medium text-slate-500 tabular-nums">
+                          {countForDept(d)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </nav>
+
+                {editWindowStatus}
+              </div>
+
+              <div className="space-y-0.5 border-t border-slate-200 p-3">
+                {!isMemberOnly && (
+                  <button type="button" onClick={() => setApprovalOpen(true)} className={SIDE_ITEM}>
+                    <Inbox className="h-4 w-4 text-slate-500" />
+                    {isPresident ? '수정 요청함' : '내 요청 현황'}
+                    {pendingCount > 0 && (
+                      <span className="ml-auto min-w-6 rounded-full bg-rose-200 px-1.5 text-center text-xs font-bold leading-6 text-rose-950 tabular-nums">
                         {pendingCount}
                       </span>
                     )}
                   </button>
                 )}
-
                 {isPresident && (
-                  <button
-                    type="button"
-                    onClick={() => setSettingsOpen(true)}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-100"
-                  >
-                    <Settings className="h-3.5 w-3.5 text-slate-500" />
-                    템플릿 · 임원 · PIN 설정
+                  <button type="button" onClick={() => setSettingsOpen(true)} className={SIDE_ITEM}>
+                    <Settings className="h-4 w-4 text-slate-500" />
+                    설정
                   </button>
                 )}
-
-                <div className="flex items-center justify-between gap-1.5 pt-1">
-                  {session ? (
-                    <div className="flex flex-1 items-center justify-between rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
-                        <ShieldCheck className="h-3.5 w-3.5 text-blue-600" />
-                        {session.label}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleLogout}
-                        className="rounded p-0.5 text-slate-400 hover:bg-white hover:text-slate-700"
-                        title="로그아웃"
-                      >
-                        <LogOut className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setLoginOpen(true)}
-                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
-                    >
-                      <LogIn className="h-3.5 w-3.5" />
-                      역할 접속
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => setDeviceOverride('mobile')}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
-                    title="모바일 버전 미리보기"
-                  >
-                    <Smartphone className="h-3.5 w-3.5" />
-                    모바일
-                  </button>
-                </div>
+                <button type="button" onClick={() => setGuideOpen(true)} className={SIDE_ITEM}>
+                  <CircleHelp className="h-4 w-4 text-slate-500" />
+                  이용 방법
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeviceOverride('mobile')}
+                  className={SIDE_ITEM}
+                >
+                  <Smartphone className="h-4 w-4 text-slate-500" />
+                  모바일 화면 보기
+                </button>
+                <button type="button" onClick={() => handleLogout()} className={SIDE_ITEM}>
+                  <LogOut className="h-4 w-4 text-slate-500" />
+                  로그아웃
+                  <span className="ml-auto truncate text-xs text-slate-600">{session.label}</span>
+                </button>
               </div>
             </aside>
 
-            {/* Main Content Canvas */}
-            <div className="min-w-0 flex-1">
-              {/* Calm Minimal Page Header */}
-              <header className="sticky top-0 z-20 border-b border-slate-200/70 bg-white/90 px-8 py-4 backdrop-blur-md">
-                <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-center gap-4">
-                    <div>
-                      <h1 className="text-xl font-bold tracking-tight text-slate-900">
-                        {activeTerm.year}년 {selectedMonth}월{' '}
-                        <span className="text-slate-400 font-normal">/</span>{' '}
-                        <span>{DEPT_META[selectedDept].name}</span>
-                      </h1>
-                    </div>
-
-                    {/* View Switcher */}
-                    <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs font-medium">
-                      <button
-                        type="button"
-                        onClick={() => setViewMode('both')}
-                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition ${
-                          viewMode === 'both'
-                            ? 'bg-white font-semibold text-slate-900 shadow-xs'
-                            : 'text-slate-500 hover:text-slate-800'
-                        }`}
-                      >
-                        <LayoutGrid className="h-3.5 w-3.5" /> 함께 보기
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setViewMode('calendar')}
-                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition ${
-                          viewMode === 'calendar'
-                            ? 'bg-white font-semibold text-slate-900 shadow-xs'
-                            : 'text-slate-500 hover:text-slate-800'
-                        }`}
-                      >
-                        <Calendar className="h-3.5 w-3.5" /> 달력
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setViewMode('list')}
-                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition ${
-                          viewMode === 'list'
-                            ? 'bg-white font-semibold text-slate-900 shadow-xs'
-                            : 'text-slate-500 hover:text-slate-800'
-                        }`}
-                      >
-                        <ClipboardList className="h-3.5 w-3.5" /> 업무 리스트
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Clean Primary Actions */}
-                  <div className="flex items-center gap-2">
-                    {isPresident && remainingMonthPreset && (
-                      <button
-                        type="button"
-                        onClick={() => setRecommendOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100"
-                      >
-                        <Sparkles className="h-3.5 w-3.5 text-amber-600" />
-                        {isPartiallyAdopted
-                          ? `남은 추천 (${remainingPresetCount})`
-                          : selectedMonth === 1
-                          ? '1월 초기 세팅 추천'
-                          : `${selectedMonth}월 26기 추천`}
-                      </button>
-                    )}
+            <div className="flex min-w-0 flex-1 flex-col">
+              <header className="shrink-0 border-b border-slate-200 bg-white px-6 py-4 2xl:px-8">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <h1 className="flex items-center gap-2.5 whitespace-nowrap text-xl font-bold tracking-tight text-slate-900">
+                    {activeTerm.year}년 {selectedMonth}월
+                    <span className="inline-flex items-center gap-1.5 text-base font-semibold text-slate-600">
+                      <span
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: DEPT_META[selectedDept].accentHex }}
+                      />
+                      {DEPT_META[selectedDept].name}
+                    </span>
+                  </h1>
+                  {monthTabs(false)}
+                  <div className="ml-auto flex flex-wrap items-center gap-2">
+                    <Segmented
+                      label="보기 방식"
+                      value={viewMode}
+                      onChange={setViewMode}
+                      options={[
+                        { value: 'calendar', label: '달력' },
+                        { value: 'list', label: '업무 리스트' },
+                      ]}
+                    />
+                    <button type="button" onClick={() => setPrintOpen(true)} className={BTN.secondary}>
+                      <Printer className="h-4 w-4" />
+                      PDF
+                    </button>
                     {isPresident && (
                       <>
-                        <button
-                          type="button"
-                          onClick={() => setMajorEventOpen(true)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800"
-                        >
-                          <CalendarPlus className="h-3.5 w-3.5 text-amber-400" />
-                          일정 픽스 & 자동 추천
+                        <button type="button" onClick={() => openTaskCreate()} className={BTN.secondary}>
+                          <Plus className="h-4 w-4" />
+                          업무 추가
                         </button>
                         <button
                           type="button"
-                          onClick={() => openTaskCreate()}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                          onClick={() => setEventModal('new')}
+                          className={BTN.primary}
                         >
-                          <Plus className="h-3.5 w-3.5" />
-                          업무 추가
+                          <CalendarPlus className="h-4 w-4" />
+                          주요 일정 등록
                         </button>
                       </>
                     )}
-
-                    {!isPresident && session && session.department !== 'all' && (
+                    {isDeptHead && session.department !== 'all' && (
                       <button
                         type="button"
                         disabled={!isEditWindowOpen}
                         onClick={() => openTaskCreate()}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-amber-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+                        title={isEditWindowOpen ? undefined : '수정 요청 기간이 아닙니다'}
+                        className={BTN.primary}
                       >
-                        <Plus className="h-3.5 w-3.5" />
+                        <Plus className="h-4 w-4" />
                         {DEPT_META[session.department].name} 업무 추가 요청
                       </button>
                     )}
-
-                    <button
-                      type="button"
-                      onClick={() => setPrintOpen(true)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
-                    >
-                      <Printer className="h-3.5 w-3.5 text-slate-500" />
-                      PDF 저장
-                    </button>
                   </div>
                 </div>
               </header>
 
-              <main className="mx-auto max-w-6xl space-y-8 px-8 py-7">
-                {/* 28기 1학기 월별 추천 일정 채택 안내 카드 (회장단 전용 · 미채택 일정이 남아있으면 계속 표시) */}
-                {isPresident && remainingMonthPreset && (
-                  <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-200/90 bg-gradient-to-r from-amber-50/90 via-white to-white p-5 shadow-xs">
-                    <div className="space-y-1">
-                      <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-100/80 px-2.5 py-0.5 text-xs font-bold text-amber-900">
-                        <Sparkles className="h-3.5 w-3.5 text-amber-600" />
-                        {isPartiallyAdopted
-                          ? `${selectedMonth}월 미채택 추천 일정 (${remainingPresetCount}건 남음)`
-                          : selectedMonth === 1
-                          ? `${activeTerm.name} 회장단 초기 세팅 가이드`
-                          : `26기 1학기 회의록 기반 · ${selectedMonth}월 추천 일정`}
-                      </div>
-                      <h2 className="text-base font-bold text-slate-900">
-                        {isPartiallyAdopted
-                          ? '아직 채택하지 않은 추천 일정이 남아 있습니다'
-                          : remainingMonthPreset.headline}
-                      </h2>
-                      <p className="text-xs text-slate-600">
-                        주요 일정 {remainingMonthPreset.majorEvents.length}건 · 부서별 연쇄 업무{' '}
-                        {remainingMonthPreset.tasks.length}건 (담당자: 미배정)
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setRecommendOpen(true)}
-                      className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-slate-800"
-                    >
-                      <Sparkles className="h-4 w-4 text-amber-400" />
-                      {isPartiallyAdopted
-                        ? `남은 추천 일정 ${remainingPresetCount}건 확인하기`
-                        : `${selectedMonth}월 추천 일정 확인하고 채택하기`}
-                    </button>
-                  </div>
-                )}
+              {/* 월·부서·보기를 바꾸면 맨 위부터 보이도록 key로 스크롤을 초기화합니다. */}
+              <main
+                key={`${selectedMonth}-${selectedDept}-${viewMode}`}
+                className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6 2xl:p-8"
+              >
+                {offlineNotice}
+                {noMyTasks}
+                {recommendBanner}
 
-                {/* Calendar View (Preserved!) */}
-                {(viewMode === 'both' || viewMode === 'calendar') && (
-                  <section className="space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-500">
-                      <div className="flex flex-wrap items-center gap-4">
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="h-2.5 w-2.5 rounded-xs bg-sky-500" /> 정규행사/소모임
-                        </span>
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="h-2.5 w-2.5 rounded-xs bg-violet-500" /> 정규 회의
-                        </span>
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="h-2.5 w-2.5 rounded-xs bg-amber-400" /> 부서 업무/피드백
-                        </span>
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="h-2.5 w-2.5 rounded-xs bg-emerald-500" /> 업로드
-                        </span>
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="h-2.5 w-2.5 rounded-xs bg-rose-500" /> 시험 기간
-                        </span>
-                      </div>
-                      <div className="text-slate-400">
-                        {isPresident
-                          ? '날짜 클릭: 업무 추가 · 일정 클릭: 바로 수정'
-                          : isMemberOnly
-                          ? '열람 전용 모드 (일정 확인 및 PDF 저장만 가능합니다)'
-                          : session
-                          ? '내 부서 일정 클릭: 수정 요청 (수정 가능 기간 내)'
-                          : '좌측 하단에서 역할 접속 시 수정·요청이 가능합니다'}
-                      </div>
-                    </div>
-
+                {viewMode === 'calendar' ? (
+                  <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_15rem] gap-6 xl:grid-cols-[minmax(0,1fr)_18rem] xl:grid-rows-[minmax(0,1fr)] 2xl:grid-cols-[minmax(0,1fr)_21rem]">
                     <CalendarGrid
                       year={activeTerm.year}
                       month={selectedMonth}
@@ -1694,157 +1313,74 @@ export function App() {
                       tasks={displayTermTasks}
                       feedbackSourceTasks={termTasks}
                       members={termMembers}
-                      onSelectTask={isMemberOnly ? undefined : openTaskEditOrRequest}
-                      onSelectDate={isPresident ? (d) => openTaskCreate(d) : undefined}
+                      today={todayStr}
+                      selectedDate={panelDate}
+                      onSelectTask={openTask}
+                      onSelectEvent={isPresident ? setEventModal : undefined}
+                      onSelectDate={setSelectedDate}
+                      onAddOnDate={canAddTask ? openTaskCreate : undefined}
                     />
-                  </section>
-                )}
-
-                {/* Full-Width Single-Column Task List View */}
-                {(viewMode === 'both' || viewMode === 'list') && (
-                  <section className="space-y-5">
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 pb-3">
-                      <div className="flex items-baseline gap-2.5">
-                        <h2 className="text-base font-bold tracking-tight text-slate-900">
-                          {selectedMonth}월 부서별 업무 리스트
-                        </h2>
-                        <span className="text-xs font-medium text-slate-400 tabular-nums">
-                          {taskListScope === 'remaining'
-                            ? `남은 일정 ${filteredMonthTasks.length}건 / 전체 ${monthTasks.length}건`
-                            : `총 ${monthTasks.length}건`}
-                        </span>
-                      </div>
-
-                      <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => setTaskListScope('all')}
-                          className={`rounded-md px-3 py-1.5 transition ${
-                            taskListScope === 'all'
-                              ? 'bg-white text-slate-900 shadow-xs'
-                              : 'text-slate-500 hover:text-slate-800'
-                          }`}
-                        >
-                          전체 보기 ({monthTasks.length})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setTaskListScope('remaining')}
-                          className={`rounded-md px-3 py-1.5 transition ${
-                            taskListScope === 'remaining'
-                              ? 'bg-white text-blue-700 shadow-xs'
-                              : 'text-slate-500 hover:text-slate-800'
-                          }`}
-                        >
-                          남은 일정만 ({remainingMonthTasks.length})
-                        </button>
-                      </div>
-                    </div>
-                    <div className="space-y-6">
-                      {/* 전원 공통 피드백 일정 카드 (어느 부서 탭에서도 항상 고정 표시) */}
-                      {monthFeedbackItems.length > 0 && (
-                        <div className="overflow-hidden rounded-2xl border border-amber-200/80 bg-white">
-                          <div className="flex items-center justify-between border-b border-amber-100 bg-amber-50/50 px-5 py-3.5">
-                            <div className="flex items-center gap-2.5">
-                              <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
-                              <h3 className="text-[15px] font-bold tracking-tight text-slate-900">
-                                전원 공통 피드백 일정
-                              </h3>
-                              <span className="rounded-md bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900 tabular-nums">
-                                {monthFeedbackItems.length}
-                              </span>
-                            </div>
-                            <span className="text-xs font-medium text-amber-800">
-                              대상: 전원 (회장단 · 부장단 · 부원)
-                            </span>
-                          </div>
-                          <div className="overflow-x-auto">
-                            <table className="w-full border-collapse text-left text-[13px]">
-                              <thead>
-                                <tr className="border-b border-slate-100 bg-slate-50/60 text-xs font-medium text-slate-500">
-                                  <th className="px-5 py-2.5 font-medium">날짜</th>
-                                  <th className="px-4 py-2.5 font-medium">구분</th>
-                                  <th className="px-4 py-2.5 font-medium">행사명</th>
-                                  <th className="px-4 py-2.5 font-medium">피드백 대상 업무</th>
-                                  <th className="px-4 py-2.5 font-medium">마감 시간</th>
-                                  <th className="px-4 py-2.5 font-medium">담당 대상</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-slate-100">
-                                {monthFeedbackItems.map((t) => (
-                                  <tr key={`all-fb-${t.id}`} className="hover:bg-amber-50/30">
-                                    <td className="px-5 py-2.5 font-semibold text-slate-800 tabular-nums">
-                                      {t.draftDate ? `${Number(t.draftDate.slice(5, 7))}/${Number(t.draftDate.slice(8, 10))}` : '-'}
-                                    </td>
-                                    <td className="px-4 py-2.5">
-                                      <span
-                                        className={`rounded px-2 py-0.5 text-xs font-semibold ${
-                                          t.feedbackType === 'all'
-                                            ? 'bg-amber-100 text-amber-900'
-                                            : 'bg-slate-100 text-slate-600'
-                                        }`}
-                                      >
-                                        {t.feedbackType === 'all' ? '[전체] 필수' : '[선택] 자율'}
-                                      </span>
-                                    </td>
-                                    <td className="px-4 py-2.5 font-medium text-slate-700">
-                                      {t.eventName}
-                                    </td>
-                                    <td className="px-4 py-2.5 font-semibold text-slate-900">
-                                      {t.title} 피드백
-                                      <span className="ml-1.5 text-xs font-normal text-slate-400">
-                                        ({DEPT_META[t.department].shortName} 초안)
-                                      </span>
-                                    </td>
-                                    <td className="px-4 py-2.5 font-medium text-amber-800 tabular-nums">
-                                      ~{t.feedbackTime || '23:59'}
-                                    </td>
-                                    <td className="px-4 py-2.5">
-                                      <span className="rounded-md bg-slate-900 px-2 py-0.5 text-xs font-semibold text-white">
-                                        전원
-                                      </span>
-                                    </td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        </div>
-                      )}
-
-                      {taskListScope === 'remaining' && filteredMonthTasks.length === 0 && (
-                        <div className="rounded-2xl border border-slate-200/80 bg-white px-6 py-10 text-center">
-                          <p className="text-sm font-semibold text-slate-600">
-                            {selectedMonth}월에는 오늘({todayStr}) 이후 남은 일정이 없습니다.
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() => setTaskListScope('all')}
-                            className="mt-3 rounded-lg bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800"
-                          >
-                            전체 일정 ({monthTasks.length}건) 보기
-                          </button>
-                        </div>
-                      )}
-                      {deptsToShowInList.map((dept) => (
-                        <TaskListTable
-                          key={dept}
-                          department={dept}
-                          tasks={filteredMonthTasks}
-                          canDirectEdit={isPresident}
-                          canRequestEdit={
-                            !isPresident &&
-                            Boolean(session) &&
-                            session?.department === dept &&
-                            isEditWindowOpen
-                          }
-                          onEditTask={openTaskEditOrRequest}
-                          onDeleteTask={handleDirectDeleteTask}
-                          onRequestChange={openTaskEditOrRequest}
+                    <DayPanel
+                      year={activeTerm.year}
+                      month={selectedMonth}
+                      date={panelDate}
+                      today={todayStr}
+                      deptId={selectedDept}
+                      majorEvents={termMajorEvents}
+                      monthMajorEvents={monthMajorEvents}
+                      tasks={displayTermTasks}
+                      feedbackSourceTasks={termTasks}
+                      members={termMembers}
+                      onSelectDate={setSelectedDate}
+                      onSelectTask={openTask}
+                      onAddTask={canAddTask ? openTaskCreate : undefined}
+                      onEditMajorEvent={isPresident ? setEventModal : undefined}
+                      onDeleteMajorEvent={isPresident ? handleDeleteMajorEvent : undefined}
+                    />
+                  </div>
+                ) : (
+                  <div className="shrink-0 space-y-6">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      {scopeTabs(false)}
+                      <label className="relative block w-72">
+                        <span className="sr-only">업무 검색</span>
+                        <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-500" />
+                        <input
+                          type="search"
+                          value={taskQuery}
+                          onChange={(e) => setTaskQuery(e.target.value)}
+                          placeholder="업무, 행사, 담당자 검색"
+                          className={`${INPUT_CLASS} !pl-9`}
                         />
-                      ))}
+                      </label>
                     </div>
-                  </section>
+
+                    {!query && monthFeedbackItems.length > 0 && (
+                      <FeedbackTable items={monthFeedbackItems} />
+                    )}
+
+                    {noRemaining ||
+                      (query && searchedDepts.length === 0 ? (
+                        <p className="py-10 text-center text-sm text-slate-700">
+                          {selectedMonth}월 {DEPT_META[selectedDept].name} 업무에서 “{taskQuery.trim()}”을(를) 찾지
+                          못했습니다.
+                        </p>
+                      ) : (
+                        searchedDepts.map((dept) => (
+                          <TaskListTable
+                            key={dept}
+                            department={dept}
+                            tasks={searchedTasks}
+                            today={todayStr}
+                            canDirectEdit={isPresident}
+                            canRequestEdit={canRequestFor(dept)}
+                            onEditTask={openTask}
+                            onDeleteTask={handleDirectDeleteTask}
+                            onRequestChange={openTask}
+                          />
+                        ))
+                      ))}
+                  </div>
                 )}
               </main>
             </div>
@@ -1865,23 +1401,31 @@ export function App() {
       />
 
       {/* Modals */}
-      <LoginModal
-        open={loginOpen}
-        members={termMembers}
-        onClose={() => setLoginOpen(false)}
-        onSuccess={handleLoginSuccess}
-      />
+      {guideOpen && <GuideModal role={session.role} onClose={() => setGuideOpen(false)} />}
+      {detail && (
+        <TaskDetailModal task={detail.task} note={detail.note} onClose={() => setDetail(null)} />
+      )}
 
-      <MajorEventModal
-        open={majorEventOpen}
-        termId={activeTerm.id}
-        defaultYear={activeTerm.year}
-        defaultMonth={selectedMonth}
-        rules={state.rules}
-        members={termMembers}
-        onClose={() => setMajorEventOpen(false)}
-        onSubmit={handleCreateMajorEvent}
-      />
+      {eventModal && (
+        <MajorEventModal
+          editing={eventModal === 'new' ? undefined : eventModal}
+          linkedTaskCount={
+            eventModal === 'new'
+              ? 0
+              : state.tasks.filter((t) => t.majorEventId === eventModal.id).length
+          }
+          termId={activeTerm.id}
+          defaultYear={activeTerm.year}
+          defaultMonth={selectedMonth}
+          rules={state.rules}
+          members={termMembers}
+          onClose={() => setEventModal(null)}
+          onSubmit={handleCreateMajorEvent}
+          onUpdate={async (changes, moveTasks) => {
+            if (eventModal !== 'new') await handleUpdateMajorEvent(eventModal.id, changes, moveTasks);
+          }}
+        />
+      )}
 
       <TaskEditorModal
         open={taskModal.open}
@@ -1939,8 +1483,9 @@ export function App() {
         }}
         onCreateTerm={async (payload) => {
           if (!session) return;
-          await api.createTerm(payload, session);
+          const created = await api.createTerm(payload, session);
           await fetchState(session);
+          chooseTerm(created.id);
         }}
         onSaveRoles={async (roles: RoleConfig[]) => {
           if (!session) return;
@@ -1948,10 +1493,15 @@ export function App() {
           // Update own session PIN if president changed it
           const myRole = roles.find((r) => r.role === session.role);
           if (myRole && myRole.pin !== session.pin) {
-            handleLoginSuccess({ ...session, pin: myRole.pin });
+            updateSession({ ...session, pin: myRole.pin });
           } else {
             await fetchState(session);
           }
+        }}
+        onBackup={isMobileUI ? undefined : () => downloadBackup(session)}
+        onRestore={async (backup) => {
+          await api.restore(backup.data, session);
+          await fetchState(session);
         }}
         onResetSeed={async () => {
           if (!session) return;
@@ -2002,8 +1552,7 @@ export function App() {
               ? { ...session, pin: myRole.pin }
               : session;
           if (nextSession !== session) {
-            setSession(nextSession);
-            localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(nextSession));
+            updateSession(nextSession);
           }
           await fetchState(nextSession);
         }}

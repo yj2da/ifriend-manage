@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Save, Send, Trash2, Calendar, Clock, FileText, Upload } from 'lucide-react';
+import { Save, Send, Trash2 } from 'lucide-react';
 import {
   ALL_WORK_DEPTS,
   DEPT_META,
@@ -9,6 +9,7 @@ import {
   type TaskItem,
   type WorkDeptId,
 } from '../../shared/types';
+import { BTN, INPUT_CLASS, LABEL_CLASS, Modal } from './ui';
 
 interface TaskEditorModalProps {
   open: boolean;
@@ -28,11 +29,6 @@ interface TaskEditorModalProps {
     targetTask?: TaskItem
   ) => Promise<void>;
 }
-
-const INPUT_CLASS =
-  'block h-10 w-full min-w-0 max-w-full appearance-none rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 transition focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100 disabled:bg-slate-50 disabled:text-slate-400';
-
-const LABEL_CLASS = 'mb-1.5 block text-xs font-semibold text-slate-600';
 
 export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
   open,
@@ -179,57 +175,47 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
-      <div className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-        {/* Clean Light Header */}
-        <div className="flex items-start justify-between border-b border-slate-100 bg-white px-4 py-4 sm:px-7 sm:py-5">
-          <div>
-            <div className="flex items-center gap-2">
-              <span
-                className="h-2.5 w-2.5 rounded-full"
-                style={{ backgroundColor: deptMeta.accentHex }}
-              />
-              <h2 className="text-lg font-bold tracking-tight text-slate-900">
-                {mode === 'direct_create' && '새 업무 추가'}
-                {mode === 'direct_edit' && '업무 수정'}
-                {mode === 'request_create' && `${deptMeta.name} 업무 추가 요청`}
-                {mode === 'request_edit' && `${deptMeta.name} 업무 수정 요청`}
-              </h2>
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                  isRequestMode
-                    ? 'bg-amber-50 text-amber-800 ring-1 ring-amber-200/80'
-                    : 'bg-slate-100 text-slate-600'
-                }`}
-              >
-                {isRequestMode ? '회장단 승인 필요' : '즉시 반영'}
-              </span>
-            </div>
-            <p className="mt-1 text-xs text-slate-500">
-              {isRequestMode
-                ? '변경 내용을 작성해 보내면 회장단 수락 후 달력과 업무 리스트에 반영됩니다.'
-                : '초안·피드백 일정을 입력하면 전원 달력에도 자동으로 연동됩니다.'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-          >
-            <X className="h-5 w-5" />
+    <Modal
+      title={
+        <>
+          {mode === 'direct_create' && '새 업무 추가'}
+          {mode === 'direct_edit' && '업무 수정'}
+          {mode === 'request_create' && `${deptMeta.name} 업무 추가 요청`}
+          {mode === 'request_edit' && `${deptMeta.name} 업무 수정 요청`}
+        </>
+      }
+      description={
+        isRequestMode
+          ? '회장단이 수락하면 달력과 업무 리스트에 반영됩니다.'
+          : '저장하면 바로 반영됩니다.'
+      }
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      footer={
+        <>
+          {isEditMode && initialTask && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleDelete}
+              className={`${BTN.danger} mr-auto`}
+            >
+              <Trash2 className="h-4 w-4" />
+              {isRequestMode ? '삭제 요청' : '삭제'}
+            </button>
+          )}
+          <button type="button" onClick={onClose} className={BTN.secondary}>
+            취소
           </button>
-        </div>
-
-        {/* Spacious Scrollable Form Body */}
-        <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
-          <div className="flex-1 space-y-5 overflow-y-auto px-4 py-5 sm:space-y-6 sm:px-7 sm:py-6">
+          <button type="submit" disabled={saving} className={BTN.primary}>
+            {isRequestMode ? <Send className="h-4 w-4" /> : <Save className="h-4 w-4" />}
+            {saving ? '처리 중...' : isRequestMode ? '요청 보내기' : '저장'}
+          </button>
+        </>
+      }
+    >
             {/* Section 1: 기본 정보 */}
             <section className="space-y-4">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-400">
-                <FileText className="h-3.5 w-3.5" />
-                기본 정보
-              </div>
-
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label className={LABEL_CLASS}>담당 부서</label>
@@ -339,16 +325,11 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
             </section>
 
             {/* Section 2: 1차 초안 & 피드백 */}
-            <section className="overflow-hidden rounded-2xl border border-amber-200/80 bg-amber-50/40 p-4 sm:p-5">
-              <div className="mb-3.5 flex flex-wrap items-center justify-between gap-1">
-                <div className="flex items-center gap-2 text-xs font-bold text-amber-900">
-                  <Clock className="h-4 w-4 text-amber-600" />
-                  1차 초안 & 전원 피드백 (선택)
-                </div>
-                <span className="text-[11px] text-amber-700/80">
-                  초안일이 있을 때만 입력
-                </span>
-              </div>
+            <section className="space-y-4 border-t border-slate-200 pt-5">
+              <h3 className="text-base font-bold text-slate-900">
+                초안과 전원 피드백
+                <span className="ml-2 text-sm font-normal text-slate-600">초안이 있을 때만 입력</span>
+              </h3>
 
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                 <div className="min-w-0">
@@ -397,11 +378,8 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
             </section>
 
             {/* Section 3: 최종 제출 & 업로드 */}
-            <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-slate-50/50 p-4 sm:p-5">
-              <div className="mb-3.5 flex items-center gap-2 text-xs font-bold text-slate-700">
-                <Calendar className="h-4 w-4 text-slate-500" />
-                최종 제출 & 업로드 일정
-              </div>
+            <section className="space-y-4 border-t border-slate-200 pt-5">
+              <h3 className="text-base font-bold text-slate-900">최종 제출과 업로드</h3>
 
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                 <div className="min-w-0">
@@ -424,10 +402,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
                   />
                 </div>
                 <div className="min-w-0">
-                  <label className={`${LABEL_CLASS} inline-flex items-center gap-1`}>
-                    <Upload className="h-3 w-3 text-emerald-600" />
-                    업로드 예정일 (선택)
-                  </label>
+                  <label className={LABEL_CLASS}>업로드 예정일 (선택)</label>
                   <input
                     type="date"
                     value={uploadDate}
@@ -449,7 +424,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
             </section>
 
             {/* Section 4: 비고 / 메모 */}
-            <div className="space-y-3">
+            <div className="space-y-4 border-t border-slate-200 pt-5">
               <div>
                 <label className={LABEL_CLASS}>비고 / 메모</label>
                 <input
@@ -462,13 +437,13 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
               </div>
 
               {!isRequestMode && (
-                <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 text-xs font-semibold text-slate-700">
+                <label className="flex cursor-pointer items-center gap-2.5 text-sm font-medium text-slate-800">
                   <input
                     type="checkbox"
                     checked={department === 'president' ? true : presidentOnly}
                     disabled={department === 'president'}
                     onChange={(e) => setPresidentOnly(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300"
+                    className="h-4 w-4 accent-indigo-400"
                   />
                   <span>
                     {department === 'president'
@@ -482,7 +457,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
             {/* Request Reason (Dept Head only) */}
             {isRequestMode && (
               <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4">
-                <label className="mb-1.5 block text-xs font-bold text-amber-900">
+                <label className="mb-1.5 block text-sm font-bold text-amber-950">
                   회장단에게 전달할 요청 사유 *
                 </label>
                 <textarea
@@ -495,56 +470,6 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
                 />
               </div>
             )}
-          </div>
-
-          {/* Sticky Footer */}
-          <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-4 py-3.5 sm:px-7 sm:py-4">
-            {isEditMode && initialTask ? (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={handleDelete}
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-4 text-xs font-semibold text-rose-600 transition hover:bg-rose-50"
-              >
-                <Trash2 className="h-4 w-4" />
-                {isRequestMode ? '삭제 요청' : '업무 삭제'}
-              </button>
-            ) : (
-              <div />
-            )}
-
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={onClose}
-                className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
-              >
-                취소
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className={`inline-flex h-10 items-center gap-2 rounded-xl px-5 text-sm font-semibold text-white shadow-xs transition disabled:opacity-50 ${
-                  isRequestMode
-                    ? 'bg-amber-600 hover:bg-amber-700'
-                    : 'bg-slate-900 hover:bg-slate-800'
-                }`}
-              >
-                {isRequestMode ? (
-                  <Send className="h-4 w-4" />
-                ) : (
-                  <Save className="h-4 w-4" />
-                )}
-                {saving
-                  ? '처리 중...'
-                  : isRequestMode
-                  ? '회장단에게 요청 보내기'
-                  : '저장하기'}
-              </button>
-            </div>
-          </div>
-        </form>
-      </div>
-    </div>
+    </Modal>
   );
 };

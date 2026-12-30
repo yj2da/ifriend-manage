@@ -1,6 +1,7 @@
 import React from 'react';
-import { Printer, X } from 'lucide-react';
+import { Printer } from 'lucide-react';
 import { DEPT_META, type DeptId } from '../../shared/types';
+import { BTN, Modal } from './ui';
 
 export interface PrintConfig {
   includeCalendars: boolean;
@@ -45,23 +46,32 @@ export const PrintModal: React.FC<PrintModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs no-print">
-      <div className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-200/80 bg-white px-6 py-4">
-          <div className="flex items-center gap-2.5">
-            <Printer className="h-5 w-5 text-slate-700" />
-            <h2 className="text-base font-bold tracking-tight text-slate-900">
-              {year}년 {month}월 PDF 저장 / 인쇄 옵션
-            </h2>
-          </div>
-          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
-            <X className="h-5 w-5" />
+    <Modal
+      title={`${year}년 ${month}월 PDF 저장`}
+      size="sm"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" onClick={onClose} className={BTN.secondary}>
+            취소
           </button>
-        </div>
-
-        <div className="space-y-4 p-6 text-xs">
+          <button
+            type="button"
+            disabled={
+              (!config.includeCalendars && !config.includeTaskLists) ||
+              config.selectedDepts.length === 0
+            }
+            onClick={onExecutePrint}
+            className={BTN.primary}
+          >
+            <Printer className="h-4 w-4" />
+            PDF 저장 / 인쇄
+          </button>
+        </>
+      }
+    >
           <div>
-            <div className="mb-2 font-bold text-slate-700">1. 포함할 출력물</div>
+            <div className="mb-2 text-base font-bold text-slate-900">1. 출력할 내용</div>
             <div className="space-y-2">
               <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 p-3 hover:bg-slate-50">
                 <input
@@ -70,11 +80,11 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                   onChange={(e) =>
                     onChangeConfig({ ...config, includeCalendars: e.target.checked })
                   }
-                  className="h-4 w-4 rounded"
+                  className="h-4 w-4 shrink-0 accent-indigo-400"
                 />
                 <div>
-                  <div className="font-bold text-slate-900">부서별 월간 업무 달력</div>
-                  <div className="text-[11px] text-slate-500">
+                  <div className="text-sm font-bold text-slate-900">부서별 월간 업무 달력</div>
+                  <div className="text-xs text-slate-600">
                     선택한 부서마다 가로 A4 1페이지씩 깔끔하게 분할 출력
                   </div>
                 </div>
@@ -86,11 +96,11 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                   onChange={(e) =>
                     onChangeConfig({ ...config, includeTaskLists: e.target.checked })
                   }
-                  className="h-4 w-4 rounded"
+                  className="h-4 w-4 shrink-0 accent-indigo-400"
                 />
                 <div>
-                  <div className="font-bold text-slate-900">부서별 업무 리스트 표 (공지용)</div>
-                  <div className="text-[11px] text-slate-500">
+                  <div className="text-sm font-bold text-slate-900">부서별 업무 리스트 표 (공지용)</div>
+                  <div className="text-xs text-slate-600">
                     행사명·업무명·담당자·제출/피드백 시간 표 출력
                   </div>
                 </div>
@@ -100,7 +110,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
 
           <div>
             <div className="mb-2 flex items-center justify-between">
-              <span className="font-bold text-slate-700">2. 출력할 부서 선택</span>
+              <span className="text-base font-bold text-slate-900">2. 출력할 부서</span>
               <button
                 type="button"
                 onClick={() =>
@@ -110,7 +120,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                       config.selectedDepts.length === availableDepts.length ? [] : [...availableDepts],
                   })
                 }
-                className="text-[11px] font-semibold text-blue-600 hover:underline"
+                className="text-sm font-semibold text-indigo-700 hover:underline"
               >
                 {config.selectedDepts.length === availableDepts.length ? '전체 해제' : '전체 선택'}
               </button>
@@ -122,11 +132,12 @@ export const PrintModal: React.FC<PrintModalProps> = ({
                   <button
                     key={d}
                     type="button"
+                    aria-pressed={selected}
                     onClick={() => toggleDept(d)}
-                    className={`rounded-lg border px-2.5 py-2 text-center font-bold transition ${
+                    className={`rounded-lg border h-10 px-2 text-center text-sm font-semibold transition ${
                       selected
-                        ? 'border-blue-600 bg-blue-50 text-blue-900'
-                        : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                        ? 'border-indigo-400 bg-indigo-50 text-indigo-700'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                     }`}
                   >
                     {DEPT_META[d].name}
@@ -136,35 +147,11 @@ export const PrintModal: React.FC<PrintModalProps> = ({
             </div>
           </div>
 
-          <div className="rounded-xl bg-amber-50 p-3 text-[11px] text-amber-900">
-            <strong>PDF 저장 팁:</strong> 인쇄 창이 열리면 대상을{' '}
+          <div className="rounded-lg bg-slate-100 p-3.5 text-sm text-slate-700">
+            인쇄 창이 열리면 대상을{' '}
             <strong>"PDF로 저장"</strong>으로 선택하고, 레이아웃은 <strong>가로(Landscape)</strong>,
-            옵션에서 <strong>배경 그래픽</strong> 체크를 켜주세요!
+            옵션에서 <strong>배경 그래픽</strong> 을 켜 주세요.
           </div>
-
-          <div className="flex justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-slate-300 px-4 py-2 font-semibold text-slate-700"
-            >
-              취소
-            </button>
-            <button
-              type="button"
-              disabled={
-                (!config.includeCalendars && !config.includeTaskLists) ||
-                config.selectedDepts.length === 0
-              }
-              onClick={onExecutePrint}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-5 py-2 font-bold text-white hover:bg-slate-800 disabled:opacity-40"
-            >
-              <Printer className="h-4 w-4" />
-              PDF 저장 / 인쇄 실행
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+    </Modal>
   );
 };

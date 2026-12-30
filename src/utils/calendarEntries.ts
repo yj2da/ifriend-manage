@@ -193,3 +193,102 @@ export function getTasksForMonth(
     return false;
   });
 }
+
+export type EntryKind = 'event' | 'meeting' | 'feedback' | 'task' | 'upload' | 'exam';
+
+export function getEntryKind(entry: CalendarEntry): EntryKind {
+  if (entry.stage === 'draft' || entry.stage === 'final') return 'task';
+  return entry.tone === 'default' ? 'feedback' : entry.tone;
+}
+
+/** 달력(PC·모바일·인쇄)과 범례가 함께 쓰는 일정 종류별 색상 */
+export const ENTRY_STYLES: Record<
+  EntryKind,
+  { name: string; dot: string; pill: string; badge: string; sub: string }
+> = {
+  event: {
+    name: '행사·소모임',
+    dot: 'bg-sky-300',
+    pill: 'bg-sky-200 text-sky-950',
+    badge: 'text-sky-900',
+    sub: 'text-sky-900',
+  },
+  meeting: {
+    name: '회의',
+    dot: 'bg-violet-300',
+    pill: 'bg-violet-100 text-violet-950',
+    badge: 'text-violet-800',
+    sub: 'text-violet-800',
+  },
+  feedback: {
+    name: '전원 피드백',
+    dot: 'bg-amber-300',
+    pill: 'bg-amber-100/70 text-slate-900',
+    badge: 'text-amber-800',
+    sub: 'text-slate-600',
+  },
+  task: {
+    name: '부서 업무',
+    dot: 'bg-slate-300',
+    pill: 'bg-slate-100 text-slate-900',
+    badge: 'text-slate-600',
+    sub: 'text-slate-600',
+  },
+  upload: {
+    name: '업로드',
+    dot: 'bg-emerald-300',
+    pill: 'bg-emerald-100/70 text-slate-900',
+    badge: 'text-emerald-800',
+    sub: 'text-slate-600',
+  },
+  exam: {
+    name: '시험 기간',
+    dot: 'bg-rose-300',
+    pill: 'bg-rose-100 text-rose-900',
+    badge: 'text-rose-800',
+    sub: 'text-rose-900',
+  },
+};
+
+/** 일정을 눌렀을 때 할 일. 업무는 onSelectTask, 주요 일정은 onSelectEvent로 넘깁니다. */
+export function getEntryAction(
+  { task, majorEvent }: CalendarEntry,
+  onSelectTask?: (task: TaskItem) => void,
+  onSelectEvent?: (event: MajorEvent) => void
+): (() => void) | undefined {
+  if (task) return onSelectTask && (() => onSelectTask(task));
+  if (majorEvent) return onSelectEvent && (() => onSelectEvent(majorEvent));
+  return undefined;
+}
+
+/** 달력에 보여 줄 문구를 구분(badge)·이름(text)·보조 정보(sub)로 나눕니다. */
+export function describeEntry(entry: CalendarEntry): { badge?: string; text: string; sub?: string } {
+  const t = entry.task;
+  if (t) {
+    const name = `${t.shortEventTag ? `${t.shortEventTag} ` : ''}${t.title}`;
+    const withAssignee = (time: string) =>
+      `${time}까지${t.assignee && t.assignee !== '미배정' ? ` · ${t.assignee}` : ''}`;
+    switch (entry.stage) {
+      case 'feedback':
+        return {
+          badge: t.feedbackType === 'all' ? '전체' : '선택',
+          text: `${name} 피드백`,
+          sub: `${t.feedbackTime || '23:59'}까지`,
+        };
+      case 'draft':
+        return { badge: '초안', text: name, sub: withAssignee(t.draftTime || '18:00') };
+      case 'final':
+        return {
+          badge: t.draftDate ? '최종' : '제출',
+          text: name,
+          sub: withAssignee(t.finalTime || '23:59'),
+        };
+      case 'upload':
+        return { badge: '업로드', text: name, sub: t.uploadNote || undefined };
+    }
+  }
+  return {
+    text: entry.label.replace(/^- /, '').replace(/^< (.*) >$/, '$1'),
+    sub: entry.subLabel ? entry.majorEvent?.location : undefined,
+  };
+}

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Plus, Trash2, Save, RotateCcw, KeyRound, Users, Sliders } from 'lucide-react';
+import { Download, FileUp, Plus, Trash2, Save, RotateCcw } from 'lucide-react';
 import {
   ALL_WORK_DEPTS,
   DEPT_META,
@@ -11,6 +11,8 @@ import {
   type Term,
   type WorkDeptId,
 } from '../../shared/types';
+import { readBackup, type BackupFile, type BackupSummary } from '../utils/backup';
+import { BTN, INPUT_CLASS, LABEL_CLASS, Modal, Segmented } from './ui';
 
 interface SettingsModalProps {
   open: boolean;
@@ -25,6 +27,9 @@ interface SettingsModalProps {
   onCreateTerm: (payload: { name: string; year: number; semester: 1 | 2 }) => Promise<void>;
   onSaveRoles: (roles: RoleConfig[]) => Promise<void>;
   onResetSeed: () => Promise<void>;
+  /** PC 화면에서만 넘깁니다. 없으면 백업 메뉴를 숨깁니다. */
+  onBackup?: () => Promise<BackupSummary>;
+  onRestore: (backup: BackupFile) => Promise<void>;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -40,8 +45,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onCreateTerm,
   onSaveRoles,
   onResetSeed,
+  onBackup,
+  onRestore,
 }) => {
-  const [tab, setTab] = useState<'rules' | 'members' | 'pins'>('rules');
+  const [tab, setTab] = useState<'rules' | 'members' | 'pins' | 'backup'>('rules');
+  const [backupResult, setBackupResult] = useState<BackupSummary | null>(null);
+  const [backupError, setBackupError] = useState('');
+  const [restoreFile, setRestoreFile] = useState<BackupFile | null>(null);
+  const [restoreMessage, setRestoreMessage] = useState('');
+  const [restoreError, setRestoreError] = useState('');
   const [localRules, setLocalRules] = useState<RecommendationRule[]>(rules);
   const [localRoles, setLocalRoles] = useState<RoleConfig[]>(roles);
   const [ruleFilter, setRuleFilter] = useState<'regular_event' | 'small_group'>('regular_event');
@@ -62,8 +74,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (open) {
       setLocalRules(rules);
       setLocalRoles(roles);
+      setBackupResult(null);
+      setBackupError('');
     }
   }, [open, rules, roles]);
+
+  React.useEffect(() => {
+    setRestoreFile(null);
+    setRestoreMessage('');
+    setRestoreError('');
+  }, [open]);
 
   if (!open) return null;
 
@@ -139,91 +159,89 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const handleBackup = async () => {
+    if (!onBackup) return;
+    setSaving(true);
+    setBackupResult(null);
+    setBackupError('');
+    try {
+      setBackupResult(await onBackup());
+    } catch (err) {
+      setBackupError(err instanceof Error ? err.message : '백업 파일을 저장하지 못했습니다.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handlePickRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setRestoreFile(null);
+    setRestoreMessage('');
+    setRestoreError('');
+    try {
+      setRestoreFile(await readBackup(file));
+    } catch (err) {
+      setRestoreError(err instanceof Error ? err.message : '파일을 읽지 못했습니다.');
+    }
+  };
+
+  const handleRestore = async () => {
+    if (!restoreFile) return;
+    if (
+      !window.confirm(
+        '지금 저장된 모든 기수의 일정·업무·명단이 백업 파일 내용으로 바뀝니다.\n백업 뒤에 바뀐 내용은 사라지고 되돌릴 수 없습니다. 복원할까요?'
+      )
+    ) {
+      return;
+    }
+    setSaving(true);
+    setRestoreError('');
+    try {
+      await onRestore(restoreFile);
+      setRestoreFile(null);
+      setRestoreMessage('백업 내용으로 되돌렸습니다. 접속코드는 바뀌지 않았습니다.');
+    } catch (err) {
+      setRestoreError(err instanceof Error ? err.message : '복원하지 못했습니다.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const termMembers = members.filter((m) => m.termId === activeTerm.id);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-200/80 bg-white px-6 py-4">
-          <h2 className="text-base font-bold tracking-tight text-slate-900">회장단 설정 (템플릿 · 임원 명단 · 접속코드)</h2>
-          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        {/* Tabs */}
-        <div className="flex border-b border-slate-200 bg-slate-50 px-6 pt-2 text-xs font-bold">
-          <button
-            type="button"
-            onClick={() => setTab('rules')}
-            className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 ${
-              tab === 'rules'
-                ? 'border-blue-600 text-blue-700'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <Sliders className="h-3.5 w-3.5" />
-            자동 추천 D-day 규칙
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('members')}
-            className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 ${
-              tab === 'members'
-                ? 'border-blue-600 text-blue-700'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <Users className="h-3.5 w-3.5" />
-            임원 명단 & 기수 추가
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('pins')}
-            className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 ${
-              tab === 'pins'
-                ? 'border-blue-600 text-blue-700'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <KeyRound className="h-3.5 w-3.5" />
-            접속코드(PIN) & 초기화
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-6 text-xs">
+    <Modal title="회장단 설정" size="xl" onClose={onClose}>
+      <Segmented
+        label="설정 메뉴"
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: 'rules', label: '추천 규칙' },
+          { value: 'members', label: '명단·기수' },
+          { value: 'pins', label: '접속코드' },
+          ...(onBackup ? [{ value: 'backup' as const, label: '백업' }] : []),
+        ]}
+      />
+      <div className="text-sm">
           {tab === 'rules' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setRuleFilter('regular_event')}
-                    className={`rounded-lg px-3 py-1.5 font-bold ${
-                      ruleFilter === 'regular_event'
-                        ? 'bg-blue-600 text-white'
-                        : 'bg-slate-100 text-slate-700'
-                    }`}
-                  >
-                    정규행사 추천 규칙
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRuleFilter('small_group')}
-                    className={`rounded-lg px-3 py-1.5 font-bold ${
-                      ruleFilter === 'small_group'
-                        ? 'bg-blue-600 text-white'
-                        : 'bg-slate-100 text-slate-700'
-                    }`}
-                  >
-                    소모임 추천 규칙
-                  </button>
-                </div>
+                <Segmented
+                  label="행사 종류"
+                  value={ruleFilter}
+                  onChange={setRuleFilter}
+                  options={[
+                    { value: 'regular_event', label: '정규행사' },
+                    { value: 'small_group', label: '소모임' },
+                  ]}
+                />
                 <div className="flex gap-2">
                   <button
                     type="button"
                     onClick={addNewRule}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 font-semibold hover:bg-slate-50"
+                    className={BTN.secondary}
                   >
                     <Plus className="h-3.5 w-3.5" /> 규칙 추가
                   </button>
@@ -231,15 +249,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="button"
                     disabled={saving}
                     onClick={handleSaveRules}
-                    className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-4 py-1.5 font-bold text-white hover:bg-blue-700"
+                    className={BTN.primary}
                   >
                     <Save className="h-3.5 w-3.5" /> 규칙 저장
                   </button>
                 </div>
               </div>
 
-              <p className="text-[11px] text-slate-500">
-                * D-day 오프셋은 행사 기준일 대비 일수입니다 (예: -17 = 행사 17일 전, +1 = 행사 다음 날).
+              <p className="text-sm text-slate-600">
+                D-day는 행사 기준일 대비 일수입니다 (예: -17 = 행사 17일 전, +1 = 행사 다음 날).
               </p>
 
               <div className="overflow-x-auto rounded-xl border border-slate-200">
@@ -275,7 +293,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               onChange={(e) =>
                                 updateRule(r.id, { department: e.target.value as WorkDeptId })
                               }
-                              className="rounded border border-slate-300 px-1.5 py-1"
+                              className="h-9 rounded-md border border-slate-300 bg-white px-2"
                             >
                               {ALL_WORK_DEPTS.map((d) => (
                                 <option key={d} value={d}>
@@ -289,7 +307,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               type="text"
                               value={r.title}
                               onChange={(e) => updateRule(r.id, { title: e.target.value })}
-                              className="w-32 rounded border border-slate-300 px-2 py-1"
+                              className="w-32 h-9 rounded-md border border-slate-300 bg-white px-2"
                             />
                           </td>
                           <td className="px-2 py-1.5">
@@ -298,7 +316,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               onChange={(e) =>
                                 updateRule(r.id, { anchor: e.target.value as 'start' | 'end' })
                               }
-                              className="rounded border border-slate-300 px-1.5 py-1"
+                              className="h-9 rounded-md border border-slate-300 bg-white px-2"
                             >
                               <option value="start">시작일</option>
                               <option value="end">마감일</option>
@@ -315,7 +333,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     e.target.value === '' ? undefined : Number(e.target.value),
                                 })
                               }
-                              className="w-16 rounded border border-slate-300 px-1.5 py-1"
+                              className="w-16 h-9 rounded-md border border-slate-300 bg-white px-2"
                             />
                           </td>
                           <td className="px-2 py-1.5">
@@ -324,7 +342,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               onChange={(e) =>
                                 updateRule(r.id, { feedbackType: e.target.value as FeedbackType })
                               }
-                              className="rounded border border-slate-300 px-1.5 py-1"
+                              className="h-9 rounded-md border border-slate-300 bg-white px-2"
                             >
                               <option value="none">없음</option>
                               <option value="all">전체</option>
@@ -342,7 +360,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     e.target.value === '' ? undefined : Number(e.target.value),
                                 })
                               }
-                              className="w-16 rounded border border-slate-300 px-1.5 py-1"
+                              className="w-16 h-9 rounded-md border border-slate-300 bg-white px-2"
                             />
                           </td>
                           <td className="px-2 py-1.5">
@@ -351,16 +369,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               value={r.finalTime || ''}
                               placeholder="23:59"
                               onChange={(e) => updateRule(r.id, { finalTime: e.target.value })}
-                              className="w-16 rounded border border-slate-300 px-1.5 py-1"
+                              className="w-16 h-9 rounded-md border border-slate-300 bg-white px-2"
                             />
                           </td>
                           <td className="px-2 py-1.5">
                             <button
                               type="button"
                               onClick={() => deleteRule(r.id)}
-                              className="rounded p-1 text-rose-600 hover:bg-rose-50"
+                              aria-label={`${r.title} 규칙 삭제`}
+                              className="rounded-lg p-2 text-slate-600 hover:text-rose-700 hover:bg-rose-50"
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <Trash2 className="h-4 w-4" />
                             </button>
                           </td>
                         </tr>
@@ -376,43 +395,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* New Term */}
               <form
                 onSubmit={handleCreateTerm}
-                className="rounded-xl border border-blue-200 bg-blue-50/50 p-4"
+                className="border-b border-slate-200 pb-6"
               >
-                <div className="mb-2 font-bold text-blue-900">새 기수 / 학기 생성</div>
+                <div className="mb-3 text-base font-bold text-slate-900">새 기수 / 학기 생성</div>
                 <div className="flex flex-wrap items-end gap-3">
                   <div>
-                    <label className="mb-1 block text-[11px] text-slate-600">기수명</label>
+                    <label className={LABEL_CLASS}>기수명</label>
                     <input
                       type="text"
                       value={tName}
                       onChange={(e) => setTName(e.target.value)}
-                      className="w-24 rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                      className={`${INPUT_CLASS} !w-24`}
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] text-slate-600">연도</label>
+                    <label className={LABEL_CLASS}>연도</label>
                     <input
                       type="number"
                       value={tYear}
                       onChange={(e) => setTYear(Number(e.target.value))}
-                      className="w-24 rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                      className={`${INPUT_CLASS} !w-24`}
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] text-slate-600">학기</label>
+                    <label className={LABEL_CLASS}>학기</label>
                     <select
                       value={tSem}
                       onChange={(e) => setTSem(Number(e.target.value) as 1 | 2)}
-                      className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                      className={INPUT_CLASS}
                     >
-                      <option value={1}>1학기 (3, 4, 5, 6월)</option>
-                      <option value={2}>2학기 (9, 10, 11, 12월)</option>
+                      <option value={1}>1학기 (1~6월)</option>
+                      <option value={2}>2학기 (9~12월)</option>
                     </select>
                   </div>
                   <button
                     type="submit"
                     disabled={saving}
-                    className="rounded-lg bg-blue-600 px-4 py-1.5 font-bold text-white hover:bg-blue-700"
+                    className={BTN.secondary}
                   >
                     + 학기 생성
                   </button>
@@ -421,30 +440,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* Members */}
               <div>
-                <div className="mb-2 font-bold text-slate-800">
+                <div className="mb-2 text-base font-bold text-slate-900">
                   {activeTerm.name} {activeTerm.semester}학기 임원 명단 ({termMembers.length}명)
                 </div>
                 <form
                   onSubmit={handleAddMember}
-                  className="mb-3 flex flex-wrap items-end gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3"
+                  className="mb-3 flex flex-wrap items-end gap-3"
                 >
                   <div>
-                    <label className="mb-1 block text-[11px] text-slate-600">이름</label>
+                    <label className={LABEL_CLASS}>이름</label>
                     <input
                       type="text"
                       required
                       value={mName}
                       onChange={(e) => setMName(e.target.value)}
                       placeholder="예: 홍길동"
-                      className="w-28 rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                      className={`${INPUT_CLASS} !w-28`}
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] text-slate-600">부서</label>
+                    <label className={LABEL_CLASS}>부서</label>
                     <select
                       value={mDept}
                       onChange={(e) => setMDept(e.target.value as WorkDeptId | 'president')}
-                      className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                      className={INPUT_CLASS}
                     >
                       <option value="president">회장단</option>
                       {WORK_DEPTS.map((d) => (
@@ -455,19 +474,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] text-slate-600">직책</label>
+                    <label className={LABEL_CLASS}>직책</label>
                     <input
                       type="text"
                       value={mRole}
                       onChange={(e) => setMRole(e.target.value)}
                       placeholder="부장 / 부원"
-                      className="w-24 rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                      className={`${INPUT_CLASS} !w-24`}
                     />
                   </div>
                   <button
                     type="submit"
                     disabled={saving}
-                    className="rounded-lg bg-slate-900 px-3.5 py-1.5 font-bold text-white hover:bg-slate-800"
+                    className={BTN.secondary}
                   >
                     + 임원 추가
                   </button>
@@ -481,17 +500,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     >
                       <div>
                         <span className="font-bold text-slate-900">{m.name}</span>
-                        <span className="ml-1.5 text-[11px] text-slate-500">
+                        <span className="ml-1.5 text-xs text-slate-600">
                           {m.department === 'president' ? '회장단' : DEPT_META[m.department].shortName}
                           {m.roleLabel ? ` · ${m.roleLabel}` : ''}
                         </span>
                       </div>
                       <button
                         type="button"
-                        onClick={() => onDeleteMember(m.id)}
-                        className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                        onClick={() => {
+                          if (window.confirm(`${m.name} 님을 명단에서 삭제할까요?`)) onDeleteMember(m.id);
+                        }}
+                        aria-label={`${m.name} 삭제`}
+                        className="rounded-lg p-2 text-slate-600 hover:text-rose-700 hover:bg-rose-50 hover:text-rose-600"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-4 w-4" />
                       </button>
                     </div>
                   ))}
@@ -504,12 +526,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="space-y-6">
               <div>
                 <div className="mb-2 flex items-center justify-between">
-                  <div className="font-bold text-slate-800">역할별 간편 접속코드 (PIN)</div>
+                  <div className="text-base font-bold text-slate-900">역할별 간편 접속코드 (PIN)</div>
                   <button
                     type="button"
                     disabled={saving}
                     onClick={handleSavePins}
-                    className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-4 py-1.5 font-bold text-white hover:bg-blue-700"
+                    className={BTN.primary}
                   >
                     <Save className="h-3.5 w-3.5" /> 코드 저장
                   </button>
@@ -522,7 +544,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     >
                       <div>
                         <div className="font-bold text-slate-900">{rc.label}</div>
-                        <div className="text-[11px] text-slate-500">
+                        <div className="text-xs text-slate-600">
                           권한:{' '}
                           {rc.role === 'president'
                             ? '전체 관리 및 승인'
@@ -539,7 +561,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             prev.map((x) => (x.role === rc.role ? { ...x, pin: e.target.value } : x))
                           )
                         }
-                        className="w-24 rounded-lg border border-slate-300 px-2.5 py-1.5 text-center font-mono font-bold"
+                        className="h-10 w-28 rounded-lg border border-slate-300 px-2.5 text-center text-sm font-semibold tracking-wider"
                       />
                     </div>
                   ))}
@@ -548,7 +570,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-4">
                 <div className="font-bold text-rose-900">데모 데이터 초기화</div>
-                <p className="mt-1 text-[11px] text-rose-700">
+                <p className="mt-1 text-xs text-rose-700">
                   테스트 후 27기 2학기 초기 샘플 데이터 상태로 되돌리고 싶을 때 사용하세요.
                 </p>
                 <button
@@ -559,15 +581,94 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClose();
                     }
                   }}
-                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-1.5 font-bold text-white hover:bg-rose-700"
+                  className="mt-3 inline-flex h-10 items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-4 font-semibold text-rose-700 hover:bg-rose-100"
                 >
                   <RotateCcw className="h-3.5 w-3.5" /> 초기 샘플 데이터로 리셋
                 </button>
               </div>
             </div>
           )}
+
+          {tab === 'backup' && onBackup && (
+            <div className="max-w-xl space-y-4">
+              <div>
+                <div className="text-base font-bold text-slate-900">백업 파일 저장</div>
+                <p className="mt-1 break-keep text-slate-700">
+                  모든 기수의 일정, 업무, 명단, 추천 규칙, 수정 요청을 파일 하나로 이 PC에
+                  저장합니다. 접속코드는 들어가지 않습니다.
+                </p>
+              </div>
+              <button type="button" disabled={saving} onClick={handleBackup} className={BTN.primary}>
+                <Download className="h-4 w-4" /> {saving ? '저장 중...' : '백업 파일 저장'}
+              </button>
+              <div aria-live="polite">
+                {backupResult && (
+                  <p className="break-keep rounded-lg bg-emerald-50 px-3.5 py-2.5 text-slate-800">
+                    <strong className="block">{backupResult.fileName}</strong>
+                    주요 일정 {backupResult.majorEvents}건, 업무 {backupResult.tasks}건, 명단{' '}
+                    {backupResult.members}명을 파일로 내보냈습니다. 다운로드 폴더를 확인해 주세요.
+                  </p>
+                )}
+                {backupError && (
+                  <p className="break-keep rounded-lg bg-rose-50 px-3.5 py-2.5 font-semibold text-rose-700">
+                    {backupError}
+                  </p>
+                )}
+              </div>
+              <p className="break-keep text-xs text-slate-600">
+                명단에 이름이 들어 있으니 파일을 공개된 곳에 올리지 마세요.
+              </p>
+
+              <div className="space-y-4 border-t border-slate-200 pt-5">
+                <div>
+                  <div className="text-base font-bold text-slate-900">백업 파일로 되돌리기</div>
+                  <p className="mt-1 break-keep text-slate-700">
+                    데이터가 사라졌을 때 저장해 둔 파일로 되돌립니다. 지금 내용은 모두 바뀌니 먼저 백업
+                    파일을 저장해 두세요. 접속코드는 지금 쓰는 것이 유지됩니다.
+                  </p>
+                </div>
+                <label
+                  className={`${BTN.secondary} cursor-pointer focus-within:ring-2 focus-within:ring-indigo-300`}
+                >
+                  <FileUp className="h-4 w-4" /> 백업 파일 고르기
+                  <input
+                    type="file"
+                    accept=".json,application/json"
+                    disabled={saving}
+                    onChange={handlePickRestoreFile}
+                    className="sr-only"
+                  />
+                </label>
+                {restoreFile && (
+                  <div className="space-y-3 rounded-lg bg-amber-50 px-3.5 py-3 text-slate-800">
+                    <p className="break-keep">
+                      <strong className="block break-all">{restoreFile.fileName}</strong>
+                      {restoreFile.savedAt &&
+                        `${new Date(restoreFile.savedAt).toLocaleString('ko-KR')}에 저장 · `}
+                      주요 일정 {restoreFile.data.majorEvents.length}건, 업무{' '}
+                      {restoreFile.data.tasks.length}건, 명단 {restoreFile.data.members.length}명
+                    </p>
+                    <button type="button" disabled={saving} onClick={handleRestore} className={BTN.danger}>
+                      <RotateCcw className="h-4 w-4" /> {saving ? '복원 중...' : '이 파일로 되돌리기'}
+                    </button>
+                  </div>
+                )}
+                <div aria-live="polite">
+                  {restoreMessage && (
+                    <p className="break-keep rounded-lg bg-emerald-50 px-3.5 py-2.5 text-slate-800">
+                      {restoreMessage}
+                    </p>
+                  )}
+                  {restoreError && (
+                    <p className="break-keep rounded-lg bg-rose-50 px-3.5 py-2.5 font-semibold text-rose-700">
+                      {restoreError}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 };

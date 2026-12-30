@@ -34,7 +34,7 @@ export const PrintView: React.FC<PrintViewProps> = ({
       {config.includeCalendars &&
         config.selectedDepts.map((deptId) => (
           <div key={`cal-${deptId}`} className="print-page py-2">
-            <div className="mb-1 flex items-center justify-between text-[11px] font-semibold text-slate-500">
+            <div className="mb-1 flex items-center justify-between text-xs font-semibold text-slate-600">
               <span>아이프렌드 {termName} 업무 달력</span>
               <span>{year}년 {month}월</span>
             </div>
@@ -58,7 +58,7 @@ export const PrintView: React.FC<PrintViewProps> = ({
               <span className="text-sm font-bold text-slate-900">
                 아이프렌드 {termName} — {year}년 {month}월 업무 리스트
               </span>
-              <span className="text-xs text-slate-500">공지용</span>
+              <span className="text-xs text-slate-600">공지용</span>
             </div>
             <TaskListTable
               department={deptId}

@@ -1,0 +1,66 @@
+/* 공통 글자 크기와 포커스 표시. src/index.css(Vite)와 scripts/build.mjs(배포 빌드)가 함께 사용합니다. */
+@theme {
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.5;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.5;
+
+  /* 파스텔 색 조합: 라벤더(기본) + 하늘·라일락·버터·민트·핑크·피치.
+     같은 단계끼리 밝기를 맞췄습니다. 글자색(700 이상)은 읽기 쉽게 진하게 둡니다. */
+  --color-indigo-50: #f6f4ff;
+  --color-indigo-100: #ece8ff;
+  --color-indigo-200: #dcd5ff;
+  --color-indigo-300: #c8bdfb;
+  --color-indigo-400: #a797f2;
+  --color-indigo-600: #6d57cf;
+  --color-indigo-700: #5b46b5;
+  --color-indigo-900: #35276f;
+  --color-indigo-950: #2a1f5c;
+  --color-sky-100: #e3f2fe;
+  --color-sky-200: #d0e8fc;
+  --color-sky-300: #a6d2f7;
+  --color-blue-100: #e3f2fe;
+  --color-violet-100: #f5e6fb;
+  --color-violet-300: #dfb8ef;
+  --color-violet-800: #75398c;
+  --color-violet-950: #45194f;
+  --color-purple-100: #ece8ff;
+  --color-amber-50: #fffaee;
+  --color-amber-100: #fff2d4;
+  --color-amber-200: #ffe8b5;
+  --color-amber-300: #fbd58a;
+  --color-emerald-50: #f0fbf7;
+  --color-emerald-100: #dcf5ea;
+  --color-emerald-300: #9fe0c6;
+  --color-rose-50: #fff5f7;
+  --color-rose-100: #ffe6eb;
+  --color-rose-200: #ffd3dc;
+  --color-rose-300: #f9afc0;
+  --color-rose-600: #c2274f;
+  --color-pink-100: #ffe6eb;
+  --color-orange-100: #ffeadd;
+  --color-slate-50: #fbfaff;
+  --color-slate-100: #f4f3fa;
+  --color-slate-200: #e8e6f1;
+  --color-slate-300: #cfccdd;
+}
+
+@layer base {
+  button:not(:disabled),
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid #a797f2;
+    outline-offset: 2px;
+  }
+}
+
+/* A4 출력물은 한 장에 많은 내용이 들어가야 하므로 더 작은 글자를 씁니다. */
+.print-only {
+  --text-xs: 0.6875rem;
+  --text-xs--line-height: 1.35;
+  --text-sm: 0.75rem;
+  --text-sm--line-height: 1.35;
+}

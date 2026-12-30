@@ -1,0 +1,595 @@
+import express from 'express';
+import cors from 'cors';
+import crypto from 'node:crypto';
+import {
+  commitDb,
+  DbError,
+  getStorageMode,
+  loadDb,
+  openDb,
+  resetDbToSeed,
+  runWithDb,
+  saveDb,
+} from './db.ts';
+import { applyMajorEventChange } from '../shared/recommender.ts';
+import type {
+  AppDatabase,
+  ChangeRequest,
+  EditWindow,
+  MajorEvent,
+  Member,
+  RecommendationRule,
+  RoleConfig,
+  RoleId,
+  TaskItem,
+  Term,
+} from '../shared/types.ts';
+
+const app = express();
+app.use(cors());
+app.use(express.json({ limit: '5mb' }));
+
+function sendDbError(res: express.Response, err: unknown): void {
+  if (!(err instanceof DbError)) console.error('[API]', err);
+  res
+    .status(err instanceof DbError ? err.status : 500)
+    .json({ error: err instanceof DbError ? err.message : '서버 오류가 발생했습니다.' });
+}
+
+// 요청마다 DB를 읽고, 저장이 끝난 뒤에만 성공으로 응답합니다.
+app.use('/api', async (_req, res, next) => {
+  res.setHeader('Cache-Control', 'private, no-cache');
+  try {
+    const ctx = await openDb();
+    const send = res.json.bind(res);
+    res.json = (body) => {
+      res.json = send;
+      if (!ctx.dirty) return send(body);
+      commitDb(ctx).then(
+        () => send(body),
+        (err) => sendDbError(res, err)
+      );
+      return res;
+    };
+    runWithDb(ctx, next);
+  } catch (err) {
+    sendDbError(res, err);
+  }
+});
+
+function uid(prefix: string): string {
+  return `${prefix}-${crypto.randomBytes(4).toString('hex')}`;
+}
+
+const PRESIDENT_ONLY_TERM_IDS = new Set(['27-2']);
+
+function getTodayStr(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date());
+}
+
+function getRoleFromHeader(req: express.Request): RoleConfig | null {
+  const roleId = req.header('x-role') as RoleId | undefined;
+  const pin = req.header('x-pin');
+  if (!roleId || !pin) return null;
+  const db = loadDb();
+  const found = db.roles.find((r) => r.role === roleId && r.pin === pin);
+  return found || null;
+}
+
+function requirePresident(req: express.Request, res: express.Response): RoleConfig | null {
+  const auth = getRoleFromHeader(req);
+  if (!auth || auth.role !== 'president') {
+    res.status(403).json({ error: '회장단 권한이 필요합니다.' });
+    return null;
+  }
+  return auth;
+}
+
+// === Health & Bootstrap ===
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, today: getTodayStr(), storage: getStorageMode() });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  // 부장은 kind만 보내면 접속코드로 부서를 찾습니다. 같은 코드를 쓰는 부서가 여럿이면 고르게 합니다.
+  const { kind, role, pin } = req.body as {
+    kind?: 'president' | 'dept' | 'member';
+    role?: RoleId;
+    pin?: string;
+  };
+  const matches = loadDb().roles.filter(
+    (r) =>
+      r.pin === pin &&
+      (kind === 'dept' ? r.role.startsWith('dept_') : r.role === kind) &&
+      (!role || r.role === role)
+  );
+  if (!pin || matches.length === 0) {
+    res.status(401).json({ error: '접속코드(PIN)가 올바르지 않습니다.' });
+    return;
+  }
+  if (matches.length > 1) {
+    res.json({ choices: matches.map((r) => ({ role: r.role, label: r.label })) });
+    return;
+  }
+  const [found] = matches;
+  res.json({
+    role: found.role,
+    label: found.label,
+    department: found.department,
+    pin: found.pin,
+  });
+});
+
+app.get('/api/state', (req, res) => {
+  const auth = getRoleFromHeader(req);
+  const db = loadDb();
+
+  if (!auth) {
+    res.status(401).json({ error: '접속코드가 바뀌었습니다. 다시 로그인해 주세요.' });
+    return;
+  }
+
+  const isPres = auth.role === 'president';
+  const visibleTerms = isPres
+    ? db.terms
+    : db.terms.filter((t) => !PRESIDENT_ONLY_TERM_IDS.has(t.id));
+  const safeActiveTermId =
+    !isPres && PRESIDENT_ONLY_TERM_IDS.has(db.activeTermId)
+      ? visibleTerms[0]?.id || '28-1'
+      : db.activeTermId;
+
+  res.json({
+    ...db,
+    terms: visibleTerms,
+    activeTermId: safeActiveTermId,
+    // Hide president-only terms, events, tasks, and president members from non-presidents
+    majorEvents: isPres
+      ? db.majorEvents
+      : db.majorEvents.filter(
+          (e) => !e.presidentOnly && !PRESIDENT_ONLY_TERM_IDS.has(e.termId)
+        ),
+    tasks: isPres
+      ? db.tasks
+      : db.tasks.filter(
+          (t) =>
+            !t.presidentOnly &&
+            t.department !== 'president' &&
+            !PRESIDENT_ONLY_TERM_IDS.has(t.termId)
+        ),
+    members: isPres
+      ? db.members
+      : db.members.filter(
+          (m) => m.department !== 'president' && !PRESIDENT_ONLY_TERM_IDS.has(m.termId)
+        ),
+    editWindows: isPres
+      ? db.editWindows
+      : db.editWindows.filter((w) => !PRESIDENT_ONLY_TERM_IDS.has(w.key.split('_')[0])),
+    changeRequests: isPres
+      ? db.changeRequests
+      : db.changeRequests.filter((r) => !PRESIDENT_ONLY_TERM_IDS.has(r.termId)),
+    // Only expose PINs to president
+    roles: db.roles.map((r) =>
+      isPres
+        ? r
+        : { role: r.role, label: r.label, department: r.department, pin: '' }
+    ),
+    serverToday: getTodayStr(),
+  });
+});
+
+// === Terms ===
+app.post('/api/terms', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const { name, year, semester } = req.body as {
+    name: string;
+    year: number;
+    semester: 1 | 2;
+  };
+  if (!name || !year || (semester !== 1 && semester !== 2)) {
+    res.status(400).json({ error: '기수명, 연도, 학기를 올바르게 입력하세요.' });
+    return;
+  }
+  const db = loadDb();
+  const newTerm: Term = {
+    id: uid('term'),
+    name: name.trim(),
+    year: Number(year),
+    semester,
+    months: semester === 1 ? [1, 2, 3, 4, 5, 6] : [9, 10, 11, 12],
+  };
+  db.terms.push(newTerm);
+  db.activeTermId = newTerm.id;
+  saveDb(db);
+  res.json(newTerm);
+});
+
+// === Major Events + Recommended Tasks ===
+app.post('/api/major-events', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const { event, recommendedTasks } = req.body as {
+    event: Omit<MajorEvent, 'id'>;
+    recommendedTasks?: Omit<TaskItem, 'id'>[];
+  };
+  const db = loadDb();
+  const createdEvent: MajorEvent = {
+    ...event,
+    id: uid('ev'),
+  };
+  db.majorEvents.push(createdEvent);
+
+  const createdTasks: TaskItem[] = [];
+  if (Array.isArray(recommendedTasks)) {
+    for (const t of recommendedTasks) {
+      const task: TaskItem = {
+        ...t,
+        id: uid('t'),
+        termId: createdEvent.termId,
+        majorEventId: createdEvent.id,
+      };
+      db.tasks.push(task);
+      createdTasks.push(task);
+    }
+  }
+  saveDb(db);
+  res.json({ event: createdEvent, tasks: createdTasks });
+});
+
+app.post('/api/adopt-month-bundle', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const { termId, events, tasks } = req.body as {
+    termId: string;
+    events: Omit<MajorEvent, 'id' | 'termId'>[];
+    tasks: Omit<TaskItem, 'id' | 'termId'>[];
+  };
+  if (!termId) {
+    res.status(400).json({ error: 'termId가 필요합니다.' });
+    return;
+  }
+  const db = loadDb();
+  const createdEvents: MajorEvent[] = [];
+  const createdTasks: TaskItem[] = [];
+
+  if (Array.isArray(events)) {
+    for (const ev of events) {
+      const item: MajorEvent = { ...ev, id: uid('ev'), termId };
+      db.majorEvents.push(item);
+      createdEvents.push(item);
+    }
+  }
+  if (Array.isArray(tasks)) {
+    for (const t of tasks) {
+      const item: TaskItem = { ...t, id: uid('t'), termId, assignee: t.assignee || '미배정' };
+      db.tasks.push(item);
+      createdTasks.push(item);
+    }
+  }
+  saveDb(db);
+  res.json({ events: createdEvents, tasks: createdTasks });
+});
+
+app.put('/api/major-events/:id', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const { event, moveTasks } = req.body as {
+    event?: Omit<MajorEvent, 'id' | 'termId'>;
+    moveTasks?: boolean;
+  };
+  if (!event?.title?.trim() || !event.date) {
+    res.status(400).json({ error: '일정 이름과 날짜를 입력해 주세요.' });
+    return;
+  }
+  const db = loadDb();
+  const idx = db.majorEvents.findIndex((e) => e.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: '일정을 찾을 수 없습니다. 이미 삭제되었을 수 있습니다.' });
+    return;
+  }
+  const before = db.majorEvents[idx];
+  const after: MajorEvent = { ...event, id: before.id, termId: before.termId };
+  db.majorEvents[idx] = after;
+  db.tasks = applyMajorEventChange(before, after, db.tasks, db.rules, Boolean(moveTasks));
+  saveDb(db);
+  res.json(after);
+});
+
+app.delete('/api/major-events/:id', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const deleteLinkedTasks = req.query.deleteTasks === 'true';
+  const db = loadDb();
+  db.majorEvents = db.majorEvents.filter((e) => e.id !== req.params.id);
+  if (deleteLinkedTasks) {
+    db.tasks = db.tasks.filter((t) => t.majorEventId !== req.params.id);
+  }
+  saveDb(db);
+  res.json({ ok: true });
+});
+
+// === Tasks (Direct edits by President) ===
+app.post('/api/tasks', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const db = loadDb();
+  const body = req.body as Omit<TaskItem, 'id'>;
+  const task: TaskItem = {
+    ...body,
+    presidentOnly: body.department === 'president' ? true : Boolean(body.presidentOnly),
+    id: uid('t'),
+  };
+  db.tasks.push(task);
+  saveDb(db);
+  res.json(task);
+});
+
+app.put('/api/tasks/:id', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const db = loadDb();
+  const idx = db.tasks.findIndex((t) => t.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: '업무를 찾을 수 없습니다.' });
+    return;
+  }
+  const merged = { ...db.tasks[idx], ...req.body, id: req.params.id };
+  if (merged.department === 'president') {
+    merged.presidentOnly = true;
+  }
+  db.tasks[idx] = merged;
+  saveDb(db);
+  res.json(db.tasks[idx]);
+});
+
+app.delete('/api/tasks/:id', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const db = loadDb();
+  db.tasks = db.tasks.filter((t) => t.id !== req.params.id);
+  saveDb(db);
+  res.json({ ok: true });
+});
+
+// === Edit Windows (Monthly) ===
+app.put('/api/edit-windows', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const win = req.body as EditWindow;
+  if (!win.key || !win.termId) {
+    res.status(400).json({ error: '월별 수정 기간 정보가 누락되었습니다.' });
+    return;
+  }
+  const db = loadDb();
+  const idx = db.editWindows.findIndex((w) => w.key === win.key);
+  if (idx === -1) {
+    db.editWindows.push(win);
+  } else {
+    db.editWindows[idx] = win;
+  }
+  saveDb(db);
+  res.json(win);
+});
+
+// === Change Requests (Department Heads -> President Approval) ===
+app.post('/api/change-requests', (req, res) => {
+  const auth = getRoleFromHeader(req);
+  if (!auth) {
+    res.status(401).json({ error: '로그인이 필요합니다.' });
+    return;
+  }
+  if (auth.role === 'member') {
+    res.status(403).json({ error: '부원(열람 전용) 계정은 수정 요청을 할 수 없습니다.' });
+    return;
+  }
+  const { termId, department, action, targetTaskId, proposedData, reason, windowKey } =
+    req.body as {
+      termId: string;
+      department: ChangeRequest['department'];
+      action: ChangeRequest['action'];
+      targetTaskId?: string;
+      proposedData?: Partial<TaskItem>;
+      reason: string;
+      windowKey: string;
+    };
+
+  if (auth.role !== 'president' && auth.department !== department) {
+    res.status(403).json({ error: '본인 소속 부서의 업무만 수정 요청할 수 있습니다.' });
+    return;
+  }
+
+  const db = loadDb();
+  // Enforce edit window for department heads
+  if (auth.role !== 'president') {
+    const win = db.editWindows.find((w) => w.key === windowKey);
+    const today = getTodayStr();
+    const isOpen =
+      win &&
+      (win.forceOpen || (today >= win.startDate && today <= win.endDate));
+    if (!isOpen) {
+      res.status(403).json({
+        error: win
+          ? `해당 월의 수정 요청 가능 기간(${win.startDate} ~ ${win.endDate})이 아닙니다.`
+          : '해당 월의 수정 요청 가능 기간이 아직 열려있지 않습니다.',
+      });
+      return;
+    }
+  }
+
+  const beforeSnapshot = targetTaskId
+    ? db.tasks.find((t) => t.id === targetTaskId)
+    : undefined;
+
+  if ((action === 'update' || action === 'delete') && !beforeSnapshot) {
+    res.status(404).json({ error: '대상 업무를 찾을 수 없습니다.' });
+    return;
+  }
+
+  const cr: ChangeRequest = {
+    id: uid('cr'),
+    termId,
+    department,
+    requestedByRole: auth.role,
+    requestedByLabel: auth.label,
+    action,
+    targetTaskId,
+    beforeSnapshot,
+    proposedData,
+    reason: (reason || '').trim() || '일정/담당자 조정 요청',
+    status: 'pending',
+    createdAt: new Date().toISOString(),
+  };
+
+  db.changeRequests.unshift(cr);
+  saveDb(db);
+  res.json(cr);
+});
+
+app.post('/api/change-requests/:id/review', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const { decision, reviewNote } = req.body as {
+    decision: 'approved' | 'rejected';
+    reviewNote?: string;
+  };
+  const db = loadDb();
+  const cr = db.changeRequests.find((c) => c.id === req.params.id);
+  if (!cr) {
+    res.status(404).json({ error: '수정 요청을 찾을 수 없습니다.' });
+    return;
+  }
+  if (cr.status !== 'pending') {
+    res.status(400).json({ error: '이미 처리된 요청입니다.' });
+    return;
+  }
+
+  if (decision === 'approved') {
+    if (cr.action === 'create' && cr.proposedData) {
+      const newTask: TaskItem = {
+        id: uid('t'),
+        termId: cr.termId,
+        eventName: cr.proposedData.eventName || '기타 업무',
+        shortEventTag: cr.proposedData.shortEventTag,
+        department: cr.department,
+        title: cr.proposedData.title || '새 업무',
+        assignee: cr.proposedData.assignee || '미배정',
+        draftDate: cr.proposedData.draftDate,
+        draftTime: cr.proposedData.draftTime,
+        feedbackType: cr.proposedData.feedbackType || 'none',
+        feedbackTime: cr.proposedData.feedbackTime,
+        finalDate: cr.proposedData.finalDate,
+        finalTime: cr.proposedData.finalTime,
+        uploadDate: cr.proposedData.uploadDate,
+        uploadNote: cr.proposedData.uploadNote,
+        memo: cr.proposedData.memo,
+        completed: false,
+      };
+      db.tasks.push(newTask);
+    } else if (cr.action === 'update' && cr.targetTaskId && cr.proposedData) {
+      const idx = db.tasks.findIndex((t) => t.id === cr.targetTaskId);
+      if (idx !== -1) {
+        db.tasks[idx] = { ...db.tasks[idx], ...cr.proposedData, id: cr.targetTaskId };
+      }
+    } else if (cr.action === 'delete' && cr.targetTaskId) {
+      db.tasks = db.tasks.filter((t) => t.id !== cr.targetTaskId);
+    }
+  }
+
+  cr.status = decision;
+  cr.reviewedAt = new Date().toISOString();
+  cr.reviewNote = reviewNote;
+  saveDb(db);
+  res.json(cr);
+});
+
+// === Members ===
+app.post('/api/members', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const db = loadDb();
+  const member: Member = {
+    ...(req.body as Omit<Member, 'id'>),
+    id: uid('m'),
+  };
+  db.members.push(member);
+  saveDb(db);
+  res.json(member);
+});
+
+app.delete('/api/members/:id', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const db = loadDb();
+  db.members = db.members.filter((m) => m.id !== req.params.id);
+  saveDb(db);
+  res.json({ ok: true });
+});
+
+// === Recommendation Rules ===
+app.put('/api/rules', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const { rules } = req.body as { rules: RecommendationRule[] };
+  if (!Array.isArray(rules)) {
+    res.status(400).json({ error: '잘못된 규칙 데이터입니다.' });
+    return;
+  }
+  const db = loadDb();
+  db.rules = rules;
+  saveDb(db);
+  res.json(db.rules);
+});
+
+// === Role PIN Updates ===
+app.put('/api/roles', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const { roles } = req.body as { roles: RoleConfig[] };
+  if (!Array.isArray(roles)) {
+    res.status(400).json({ error: '잘못된 역할 데이터입니다.' });
+    return;
+  }
+  const db = loadDb();
+  db.roles = roles;
+  db.initialPinSetupDone = true;
+  saveDb(db);
+  res.json(db.roles);
+});
+
+// === Reset Demo Data ===
+const BACKUP_LISTS = [
+  'terms',
+  'members',
+  'majorEvents',
+  'tasks',
+  'rules',
+  'editWindows',
+  'changeRequests',
+] as const;
+
+// 백업 파일로 되돌리기. 접속코드는 백업에 없으므로 지금 쓰는 값을 유지합니다.
+app.post('/api/restore', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const { data } = req.body as { data?: Partial<AppDatabase> };
+  const valid =
+    data &&
+    BACKUP_LISTS.every(
+      (key) =>
+        Array.isArray(data[key]) &&
+        data[key].every((item) => item && typeof item === 'object' && ('id' in item || 'key' in item))
+    ) &&
+    data.terms!.some((t) => t.id === data.activeTermId);
+  if (!valid) {
+    res.status(400).json({ error: '아이프렌드 백업 파일이 아니거나 내용이 손상되었습니다.' });
+    return;
+  }
+  const current = loadDb();
+  const backup = data as AppDatabase;
+  saveDb({
+    terms: backup.terms,
+    activeTermId: backup.activeTermId,
+    roles: current.roles,
+    initialPinSetupDone: current.initialPinSetupDone,
+    members: backup.members,
+    majorEvents: backup.majorEvents,
+    tasks: backup.tasks,
+    rules: backup.rules,
+    editWindows: backup.editWindows,
+    changeRequests: backup.changeRequests,
+  });
+  res.json({ ok: true });
+});
+
+app.post('/api/reset-seed', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const db = resetDbToSeed();
+  res.json(db);
+});
+
+export default app;
