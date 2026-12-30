@@ -1,4 +1,5 @@
-import type { AppDatabase, MajorEvent, RoleId, TaskItem } from './types';
+import { getTaskMonths } from './taskMonths';
+import type { AppDatabase, MajorEvent, RoleConfig, RoleId, TaskItem } from './types';
 
 type VisibilityData = Pick<AppDatabase, 'publishedMonths' | 'editWindows'>;
 
@@ -23,15 +24,17 @@ export function isEventVisible(role: RoleId, ev: MajorEvent, data: VisibilityDat
   );
 }
 
-/** 초안·최종·업로드 중 하나라도 볼 수 있는 달에 있는 업무입니다. 날짜가 없으면 연결된 일정을 따릅니다. */
+/**
+ * 볼 수 있는 달에 나오는 업무입니다. 어느 달에도 나오지 않는 업무는 공개할 달이 없으므로
+ * 회장단과 그 부서 부장만 봅니다.
+ */
 export function isTaskVisible(
-  role: RoleId,
+  auth: Pick<RoleConfig, 'role' | 'department'>,
   t: TaskItem,
-  data: VisibilityData & Pick<AppDatabase, 'majorEvents'>
+  data: VisibilityData & Pick<AppDatabase, 'majorEvents' | 'terms'>
 ): boolean {
-  if (role === 'president') return true;
-  const dates = [t.draftDate, t.finalDate, t.uploadDate].filter(Boolean);
-  if (dates.length > 0) return dates.some((d) => isDateVisible(role, t.termId, d, data));
-  const ev = data.majorEvents.find((e) => e.id === t.majorEventId);
-  return Boolean(ev && isEventVisible(role, ev, data));
+  if (auth.role === 'president') return true;
+  const months = getTaskMonths(t, data.terms.find((x) => x.id === t.termId), data.majorEvents);
+  if (months.length === 0) return auth.role !== 'member' && auth.department === t.department;
+  return months.some((ym) => isMonthVisible(auth.role, `${t.termId}:${ym}`, data));
 }

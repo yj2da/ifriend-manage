@@ -3,7 +3,6 @@ import { Download, FileUp, Plus, Trash2, Save, RotateCcw } from 'lucide-react';
 import {
   ALL_WORK_DEPTS,
   DEPT_META,
-  WORK_DEPTS,
   type FeedbackType,
   type Member,
   type RecommendationRule,
@@ -12,9 +11,10 @@ import {
   type WorkDeptId,
 } from '../../shared/types';
 import { readBackup, type BackupFile, type BackupSummary } from '../utils/backup';
+import { MemberSection, type MemberActions } from './MemberSection';
 import { BTN, INPUT_CLASS, LABEL_CLASS, Modal, Segmented } from './ui';
 
-interface SettingsModalProps {
+interface SettingsModalProps extends MemberActions {
   open: boolean;
   activeTerm: Term;
   rules: RecommendationRule[];
@@ -22,8 +22,6 @@ interface SettingsModalProps {
   roles: RoleConfig[];
   onClose: () => void;
   onSaveRules: (rules: RecommendationRule[]) => Promise<void>;
-  onAddMember: (member: Omit<Member, 'id'>) => Promise<void>;
-  onDeleteMember: (id: string) => Promise<void>;
   onCreateTerm: (payload: { name: string; year: number; semester: 1 | 2 }) => Promise<void>;
   onSaveRoles: (roles: RoleConfig[]) => Promise<void>;
   /** 모바일에서는 명단과 접속코드만 보여 줍니다. */
@@ -41,6 +39,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   onSaveRules,
   onAddMember,
+  onAddMembers,
+  onUpdateMember,
   onDeleteMember,
   onCreateTerm,
   onSaveRoles,
@@ -58,11 +58,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [localRules, setLocalRules] = useState<RecommendationRule[]>(rules);
   const [localRoles, setLocalRoles] = useState<RoleConfig[]>(roles);
   const [ruleFilter, setRuleFilter] = useState<'regular_event' | 'small_group'>('regular_event');
-
-  // New Member Form
-  const [mName, setMName] = useState('');
-  const [mDept, setMDept] = useState<WorkDeptId | 'president'>('planning');
-  const [mRole, setMRole] = useState('부원');
 
   // New Term Form
   const [tName, setTName] = useState('28기');
@@ -116,23 +111,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     try {
       await onSaveRules(localRules);
       alert('자동 추천 D-day 규칙이 저장되었습니다.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleAddMember = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!mName.trim()) return;
-    setSaving(true);
-    try {
-      await onAddMember({
-        termId: activeTerm.id,
-        name: mName.trim(),
-        department: mDept,
-        roleLabel: mRole.trim() || undefined,
-      });
-      setMName('');
     } finally {
       setSaving(false);
     }
@@ -439,87 +417,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </form>
 
-              {/* Members */}
-              <div>
-                <div className="mb-2 text-base font-bold text-slate-900">
-                  {activeTerm.name} {activeTerm.semester}학기 임원 명단 ({termMembers.length}명)
-                </div>
-                <form
-                  onSubmit={handleAddMember}
-                  className="mb-3 grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap"
-                >
-                  <div>
-                    <label className={LABEL_CLASS}>이름</label>
-                    <input
-                      type="text"
-                      required
-                      value={mName}
-                      onChange={(e) => setMName(e.target.value)}
-                      placeholder="예: 홍길동"
-                      className={`${INPUT_CLASS} sm:!w-28`}
-                    />
-                  </div>
-                  <div>
-                    <label className={LABEL_CLASS}>부서</label>
-                    <select
-                      value={mDept}
-                      onChange={(e) => setMDept(e.target.value as WorkDeptId | 'president')}
-                      className={INPUT_CLASS}
-                    >
-                      <option value="president">회장단</option>
-                      {WORK_DEPTS.map((d) => (
-                        <option key={d} value={d}>
-                          {DEPT_META[d].name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className={LABEL_CLASS}>직책</label>
-                    <input
-                      type="text"
-                      value={mRole}
-                      onChange={(e) => setMRole(e.target.value)}
-                      placeholder="부장 / 부원"
-                      className={`${INPUT_CLASS} sm:!w-24`}
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    className={BTN.secondary}
-                  >
-                    + 임원 추가
-                  </button>
-                </form>
-
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                  {termMembers.map((m) => (
-                    <div
-                      key={m.id}
-                      className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2"
-                    >
-                      <div className="min-w-0">
-                        <span className="block font-bold text-slate-900">{m.name}</span>
-                        <span className="block break-keep text-xs text-slate-600">
-                          {m.department === 'president' ? '회장단' : DEPT_META[m.department].shortName}
-                          {m.roleLabel ? ` · ${m.roleLabel}` : ''}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (window.confirm(`${m.name} 님을 명단에서 삭제할까요?`)) onDeleteMember(m.id);
-                        }}
-                        aria-label={`${m.name} 삭제`}
-                        className="-mr-1.5 shrink-0 rounded-lg p-2 text-slate-600 hover:bg-rose-50 hover:text-rose-700"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <MemberSection
+                key={activeTerm.id}
+                term={activeTerm}
+                members={termMembers}
+                onAddMember={onAddMember}
+                onAddMembers={onAddMembers}
+                onUpdateMember={onUpdateMember}
+                onDeleteMember={onDeleteMember}
+              />
             </div>
           )}
 

@@ -1,4 +1,5 @@
-import { DEPT_META, type DeptId, type MajorEvent, type Member, type TaskItem } from '../../shared/types';
+import { DEPT_META, type DeptId, type MajorEvent, type Member, type TaskItem, type Term } from '../../shared/types';
+import { getTaskMonths } from '../../shared/taskMonths';
 import { isDateInRange } from '../../shared/recommender';
 
 export type CalendarCellTone = 'default' | 'meeting' | 'event' | 'feedback' | 'exam' | 'upload';
@@ -172,26 +173,12 @@ export function getDominantCellBg(entries: CalendarEntry[] | undefined): string 
 
 export function getTasksForMonth(
   tasks: TaskItem[],
-  year: number,
+  term: Term,
   month: number,
   majorEvents: MajorEvent[]
 ): TaskItem[] {
-  const monthPrefix = `${year}-${String(month).padStart(2, '0')}-`;
-  const monthEventIds = new Set(
-    majorEvents
-      .filter((e) => e.date.startsWith(monthPrefix) || (e.endDate && e.endDate.startsWith(monthPrefix)))
-      .map((e) => e.id)
-  );
-
-  return tasks.filter((t) => {
-    if (t.draftDate?.startsWith(monthPrefix)) return true;
-    if (t.finalDate?.startsWith(monthPrefix)) return true;
-    if (t.uploadDate?.startsWith(monthPrefix)) return true;
-    if (!t.draftDate && !t.finalDate && t.majorEventId && monthEventIds.has(t.majorEventId)) {
-      return true;
-    }
-    return false;
-  });
+  const ym = `${term.year}-${String(month).padStart(2, '0')}`;
+  return tasks.filter((t) => getTaskMonths(t, term, majorEvents).includes(ym));
 }
 
 export type EntryKind = 'event' | 'meeting' | 'feedback' | 'task' | 'upload' | 'exam';

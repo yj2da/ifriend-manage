@@ -208,6 +208,28 @@ export const api = {
       session
     ),
 
+  addMembers: (
+    termId: string,
+    members: Pick<Member, 'name' | 'department' | 'roleLabel'>[],
+    session: AuthSession
+  ) =>
+    request<{ added: number; skipped: number }>(
+      '/api/members/bulk',
+      { method: 'POST', body: JSON.stringify({ termId, members }) },
+      session
+    ),
+
+  updateMember: (
+    id: string,
+    member: Pick<Member, 'name' | 'department' | 'roleLabel'>,
+    session: AuthSession
+  ) =>
+    request<Member>(
+      `/api/members/${id}`,
+      { method: 'PUT', body: JSON.stringify(member) },
+      session
+    ),
+
   deleteMember: (id: string, session: AuthSession) =>
     request<{ ok: boolean }>(
       `/api/members/${id}`,

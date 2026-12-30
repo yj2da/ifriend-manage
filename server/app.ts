@@ -13,6 +13,7 @@ import {
 import { applyMajorEventChange, getMonthKey } from '../shared/recommender.ts';
 import { copyTaskFields, getChangedFields, TASK_FIELDS } from '../shared/taskChanges.ts';
 import { isEventVisible, isTaskVisible } from '../shared/visibility.ts';
+import { ALL_WORK_DEPTS } from '../shared/types.ts';
 import type {
   AppDatabase,
   ChangeRequest,
@@ -78,13 +79,13 @@ function getRoleFromHeader(req: express.Request): RoleConfig | null {
 }
 
 /** 회장단이 아니면 회장단 전용 업무와 비공개인 달의 업무를 볼 수 없습니다. */
-function canSeeTask(role: RoleId, t: TaskItem, db: AppDatabase): boolean {
-  if (role === 'president') return true;
+function canSeeTask(auth: RoleConfig, t: TaskItem, db: AppDatabase): boolean {
+  if (auth.role === 'president') return true;
   return (
     !t.presidentOnly &&
     t.department !== 'president' &&
     !PRESIDENT_ONLY_TERM_IDS.has(t.termId) &&
-    isTaskVisible(role, t, db)
+    isTaskVisible(auth, t, db)
   );
 }
 
@@ -181,7 +182,7 @@ app.get('/api/state', (req, res) => {
             !PRESIDENT_ONLY_TERM_IDS.has(e.termId) &&
             isEventVisible(auth.role, e, db)
         ),
-    tasks: db.tasks.filter((t) => canSeeTask(auth.role, t, db)),
+    tasks: db.tasks.filter((t) => canSeeTask(auth, t, db)),
     members: isPres
       ? db.members
       : db.members.filter(
@@ -382,7 +383,7 @@ app.put('/api/tasks/:id/completed', (req, res) => {
   }
   const db = loadDb();
   const isPres = auth.role === 'president';
-  const task = db.tasks.find((t) => t.id === req.params.id && canSeeTask(auth.role, t, db));
+  const task = db.tasks.find((t) => t.id === req.params.id && canSeeTask(auth, t, db));
   if (!task) {
     res.status(404).json({ error: '업무를 찾을 수 없습니다. 이미 삭제되었을 수 있습니다.' });
     return;
@@ -493,7 +494,7 @@ app.post('/api/change-requests', (req, res) => {
   }
 
   const beforeSnapshot = targetTaskId
-    ? db.tasks.find((t) => t.id === targetTaskId && canSeeTask(auth.role, t, db))
+    ? db.tasks.find((t) => t.id === targetTaskId && canSeeTask(auth, t, db))
     : undefined;
 
   if ((action === 'update' || action === 'delete') && !beforeSnapshot) {
@@ -599,6 +600,77 @@ app.post('/api/members', (req, res) => {
     id: uid('m'),
   };
   db.members.push(member);
+  saveDb(db);
+  res.json(member);
+});
+
+/** 이름을 비교할 때는 띄어쓰기를 무시합니다. */
+const plainName = (s: unknown) => (typeof s === 'string' ? s.replace(/\s/g, '') : '');
+
+function readMemberInput(input: unknown): Pick<Member, 'name' | 'department' | 'roleLabel'> | null {
+  const { name, department, roleLabel } = (input || {}) as Partial<Member>;
+  if (!plainName(name) || !department || !ALL_WORK_DEPTS.includes(department)) return null;
+  const label = typeof roleLabel === 'string' ? roleLabel.trim() : '';
+  return { name: name!.trim(), department, roleLabel: label || undefined };
+}
+
+// 여러 명 등록. 그 기수 명단에 이미 있는 이름은 건너뜁니다.
+app.post('/api/members/bulk', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const { termId, members } = req.body as { termId?: string; members?: unknown[] };
+  const db = loadDb();
+  const list = Array.isArray(members) ? members.map(readMemberInput) : [];
+  if (!db.terms.some((t) => t.id === termId) || list.length === 0 || list.length > 300 || list.includes(null)) {
+    res.status(400).json({ error: '등록할 명단의 이름과 부서를 확인해 주세요. (한 번에 300명까지)' });
+    return;
+  }
+  const seen = new Set(db.members.filter((m) => m.termId === termId).map((m) => plainName(m.name)));
+  let added = 0;
+  for (const m of list) {
+    if (seen.has(plainName(m!.name))) continue;
+    seen.add(plainName(m!.name));
+    db.members.push({ ...m!, id: uid('m'), termId: termId! });
+    added++;
+  }
+  if (added > 0) saveDb(db);
+  res.json({ added, skipped: list.length - added });
+});
+
+app.put('/api/members/:id', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const input = readMemberInput(req.body);
+  if (!input) {
+    res.status(400).json({ error: '이름과 부서를 확인해 주세요.' });
+    return;
+  }
+  const db = loadDb();
+  const member = db.members.find((m) => m.id === req.params.id);
+  if (!member) {
+    res.status(404).json({ error: '명단에서 찾을 수 없습니다. 이미 삭제되었을 수 있습니다.' });
+    return;
+  }
+  const sameName = db.members.some(
+    (m) => m.id !== member.id && m.termId === member.termId && plainName(m.name) === plainName(input.name)
+  );
+  if (sameName) {
+    res.status(409).json({ error: `${input.name} 님은 이미 명단에 있습니다.` });
+    return;
+  }
+  // 업무의 담당자는 이름으로 저장되므로 함께 바꿉니다. "승민, 진우"처럼 여러 명이면 그 이름만 바꿉니다.
+  const oldName = member.name;
+  if (oldName !== input.name) {
+    for (const t of db.tasks) {
+      if (t.termId !== member.termId || !t.assignee) continue;
+      t.assignee =
+        t.assignee === oldName
+          ? input.name
+          : t.assignee
+              .split(/([,/\s]+)/)
+              .map((part) => (part === oldName ? input.name : part))
+              .join('');
+    }
+  }
+  Object.assign(member, input);
   saveDb(db);
   res.json(member);
 });

@@ -32,6 +32,7 @@ import {
   type WorkDeptId,
 } from '../shared/types';
 import { getMonthKey } from '../shared/recommender';
+import { getTaskMonths } from '../shared/taskMonths';
 import { isMonthVisible } from '../shared/visibility';
 import { getSemester1Preset } from '../shared/semester1Presets';
 import { api, ApiError, type AuthSession, type ServerState } from './api';
@@ -341,7 +342,9 @@ export function App() {
         .split(/[,\s/]+/)
         .map((s) => s.trim())
         .filter(Boolean);
-      if (assignees.includes(activeMemberName)) return true;
+      // 띄어쓰기가 있는 이름은 쉼표로만 나눠 비교합니다.
+      const fullNames = (t.assignee || '').split(/[,/]+/).map((s) => s.trim());
+      if (assignees.includes(activeMemberName) || fullNames.includes(activeMemberName)) return true;
       if (t.assignee === '전원' && activeMemberDept && t.department === activeMemberDept) {
         return true;
       }
@@ -351,8 +354,17 @@ export function App() {
 
   const monthTasks = useMemo(() => {
     if (!activeTerm || isMonthHidden) return [];
-    return getTasksForMonth(displayTermTasks, activeTerm.year, selectedMonth, termMajorEvents);
+    return getTasksForMonth(displayTermTasks, activeTerm, selectedMonth, termMajorEvents);
   }, [displayTermTasks, activeTerm, selectedMonth, termMajorEvents, isMonthHidden]);
+
+  /** 날짜가 없거나 학기 밖이라 어느 달에도 나오지 않는 업무 */
+  const unplacedTasks = useMemo(
+    () =>
+      activeTerm
+        ? displayTermTasks.filter((t) => getTaskMonths(t, activeTerm, termMajorEvents).length === 0)
+        : [],
+    [displayTermTasks, activeTerm, termMajorEvents]
+  );
 
   const todayStr = state?.serverToday || new Date().toISOString().slice(0, 10);
 
@@ -542,11 +554,13 @@ export function App() {
     await fetchState(session);
   };
 
-  const handleDirectDeleteTask = async (task: TaskItem) => {
-    if (!session) return;
-    if (!window.confirm(`"${task.eventName} - ${task.title}" 업무를 삭제할까요?`)) return;
+  /** 삭제했으면 true, 취소했으면 false입니다. */
+  const handleDirectDeleteTask = async (task: TaskItem): Promise<boolean> => {
+    if (!session) return false;
+    if (!window.confirm(`"${task.eventName} - ${task.title}" 업무를 삭제할까요?`)) return false;
     await api.deleteTask(task.id, session);
     await fetchState(session);
+    return true;
   };
 
   const handleToggleComplete = async (task: TaskItem) => {
@@ -826,16 +840,49 @@ export function App() {
       : `${monthPrefix}01`;
 
   const query = taskQuery.trim().toLowerCase();
-  const searchedTasks = query
-    ? filteredMonthTasks.filter((t) =>
-        [t.title, t.eventName, t.shortEventTag, t.assignee, t.memo].some((v) =>
-          v?.toLowerCase().includes(query)
-        )
-      )
-    : filteredMonthTasks;
+  const matchesQuery = (t: TaskItem) =>
+    !query ||
+    [t.title, t.eventName, t.shortEventTag, t.assignee, t.memo].some((v) =>
+      v?.toLowerCase().includes(query)
+    );
+  const searchedTasks = filteredMonthTasks.filter(matchesQuery);
   const searchedDepts = query
     ? deptsToShowInList.filter((d) => searchedTasks.some((t) => t.department === d))
     : deptsToShowInList;
+
+  const shownUnplaced = unplacedTasks.filter(
+    (t) =>
+      (selectedDept === 'all' || t.department === selectedDept) &&
+      (taskListScope === 'all' || isTaskRemaining(t, todayStr)) &&
+      (isMobileUI || matchesQuery(t))
+  );
+  const unplacedCount = countForDept(selectedDept, unplacedTasks);
+
+  // 달력에는 자리가 없으므로 건수만 알리고 업무표로 보냅니다.
+  const unplacedLink = !isMonthHidden && unplacedCount > 0 && (
+    <button
+      type="button"
+      onClick={() => {
+        setTaskListScope('all');
+        setTaskQuery('');
+        setMobileTab('list');
+        setViewMode('list');
+      }}
+      className="flex min-h-11 w-full shrink-0 items-center justify-between gap-2 rounded-xl bg-amber-50 px-4 py-2.5 text-left text-sm font-semibold text-amber-950 hover:bg-amber-100"
+    >
+      <span className="break-keep">달력에 없는 업무 {unplacedCount}건 (날짜 미정·학기 밖)</span>
+      <span className="shrink-0">보기</span>
+    </button>
+  );
+
+  const unplacedHeading = (
+    <div className="px-1">
+      <h2 className="text-base font-bold text-slate-900">달력에 없는 업무 {shownUnplaced.length}건</h2>
+      <p className="break-keep text-sm text-slate-600">
+        날짜가 없거나 이 학기 밖의 업무입니다. 학기 안의 날짜를 정하면 그 달에 나옵니다.
+      </p>
+    </div>
+  );
 
   const monthTabs = (fill: boolean) => (
     <Segmented
@@ -1161,6 +1208,8 @@ export function App() {
               {isMonthHidden ? (
                 hiddenMonthNotice
               ) : mobileTab === 'calendar' ? (
+                <>
+                {unplacedLink}
                 <MobileCalendarView
                   year={activeTerm.year}
                   month={selectedMonth}
@@ -1175,6 +1224,7 @@ export function App() {
                   onSelectEvent={isPresident ? setEventModal : undefined}
                   onAddTaskOnDate={isMemberOnly ? undefined : (d) => openTaskCreate(d)}
                 />
+                </>
               ) : (
                 <>
                   {scopeTabs(true)}
@@ -1193,6 +1243,27 @@ export function App() {
                         onToggleComplete={toggleCompleteFor(dept)}
                       />
                     ))}
+                  {shownUnplaced.length > 0 && (
+                    <div className="space-y-2.5 pt-4">
+                      {unplacedHeading}
+                      {deptsToShowInList
+                        .filter((dept) => shownUnplaced.some((t) => t.department === dept))
+                        .map((dept) => (
+                          <MobileTaskCardList
+                            key={dept}
+                            department={dept}
+                            tasks={shownUnplaced}
+                            today={todayStr}
+                            canDirectEdit={isPresident}
+                            canRequestEdit={canRequestFor(dept)}
+                            onEditTask={openTask}
+                            onDeleteTask={handleDirectDeleteTask}
+                            onRequestChange={openTask}
+                            onToggleComplete={toggleCompleteFor(dept)}
+                          />
+                        ))}
+                    </div>
+                  )}
                 </>
               )}
               {editWindowStatus}
@@ -1461,6 +1532,7 @@ export function App() {
                 {offlineNotice}
                 {noMyTasks}
                 {recommendBanner}
+                {viewMode === 'calendar' && unplacedLink}
 
                 {isMonthHidden ? (
                   hiddenMonthNotice
@@ -1542,6 +1614,28 @@ export function App() {
                           />
                         ))
                       ))}
+
+                    {shownUnplaced.length > 0 && (
+                      <div className="space-y-4">
+                        {unplacedHeading}
+                        {deptsToShowInList
+                          .filter((dept) => shownUnplaced.some((t) => t.department === dept))
+                          .map((dept) => (
+                            <TaskListTable
+                              key={dept}
+                              department={dept}
+                              tasks={shownUnplaced}
+                              today={todayStr}
+                              canDirectEdit={isPresident}
+                              canRequestEdit={canRequestFor(dept)}
+                              onEditTask={openTask}
+                              onDeleteTask={handleDirectDeleteTask}
+                              onRequestChange={openTask}
+                              onToggleComplete={toggleCompleteFor(dept)}
+                            />
+                          ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </main>
@@ -1552,8 +1646,7 @@ export function App() {
 
       {/* Dedicated A4 Landscape Print View */}
       <PrintView
-        termName={activeTerm.name}
-        year={activeTerm.year}
+        term={activeTerm}
         month={selectedMonth}
         majorEvents={isMonthHidden ? [] : termMajorEvents}
         tasks={isMonthHidden ? [] : displayTermTasks}
@@ -1639,6 +1732,15 @@ export function App() {
         onAddMember={async (member: Omit<Member, 'id'>) => {
           if (!session) return;
           await api.addMember(member, session);
+          await fetchState(session);
+        }}
+        onAddMembers={async (list) => {
+          const result = await api.addMembers(activeTerm.id, list, session);
+          await fetchState(session);
+          return result;
+        }}
+        onUpdateMember={async (id, member) => {
+          await api.updateMember(id, member, session);
           await fetchState(session);
         }}
         onDeleteMember={async (id: string) => {

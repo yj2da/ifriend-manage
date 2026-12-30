@@ -21,7 +21,8 @@ interface TaskEditorModalProps {
   members: Member[];
   onClose: () => void;
   onDirectSave?: (payload: Omit<TaskItem, 'id'>, existingId?: string) => Promise<void>;
-  onDirectDelete?: (task: TaskItem) => Promise<void>;
+  /** 삭제를 취소하면 false를 돌려줍니다. */
+  onDirectDelete?: (task: TaskItem) => Promise<boolean>;
   onRequestSubmit?: (
     action: 'create' | 'update' | 'delete',
     proposedData: Partial<TaskItem> | undefined,
@@ -166,7 +167,8 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
       if (isRequestMode && onRequestSubmit) {
         await onRequestSubmit('delete', undefined, reason || '업무 삭제 요청', initialTask);
       } else if (onDirectDelete) {
-        await onDirectDelete(initialTask);
+        // 삭제를 취소하면 고치던 내용을 그대로 둡니다.
+        if (!(await onDirectDelete(initialTask))) return;
       }
       onClose();
     } finally {

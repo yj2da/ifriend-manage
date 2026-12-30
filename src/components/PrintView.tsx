@@ -1,13 +1,12 @@
 import React from 'react';
-import { ALL_WORK_DEPTS, type MajorEvent, type Member, type TaskItem, type WorkDeptId } from '../../shared/types';
+import { ALL_WORK_DEPTS, type MajorEvent, type Member, type TaskItem, type Term, type WorkDeptId } from '../../shared/types';
 import { CalendarGrid } from './CalendarGrid';
 import { TaskListTable } from './TaskListTable';
 import type { PrintConfig } from './PrintModal';
 import { getTasksForMonth } from '../utils/calendarEntries';
 
 interface PrintViewProps {
-  termName: string;
-  year: number;
+  term: Term;
   month: number;
   majorEvents: MajorEvent[];
   tasks: TaskItem[];
@@ -17,8 +16,7 @@ interface PrintViewProps {
 }
 
 export const PrintView: React.FC<PrintViewProps> = ({
-  termName,
-  year,
+  term,
   month,
   majorEvents,
   tasks,
@@ -26,7 +24,8 @@ export const PrintView: React.FC<PrintViewProps> = ({
   members,
   config,
 }) => {
-  const monthTasks = getTasksForMonth(tasks, year, month, majorEvents);
+  const { name: termName, year } = term;
+  const monthTasks = getTasksForMonth(tasks, term, month, majorEvents);
   const workDeptsToPrint = ALL_WORK_DEPTS.filter((d) => config.selectedDepts.includes(d));
 
   return (
