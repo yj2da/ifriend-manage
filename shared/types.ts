@@ -29,7 +29,7 @@ export interface Term {
   id: string;
   name: string; // e.g., "27기"
   year: number; // e.g., 2026
-  semester: 1 | 2; // 1학기 (3,4,5,6월), 2학기 (9,10,11,12월)
+  semester: 1 | 2; // 1학기 (1~6월), 2학기 (8~12월)
   months: number[];
 }
 

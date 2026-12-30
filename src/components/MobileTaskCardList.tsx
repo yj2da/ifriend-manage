@@ -8,6 +8,7 @@ import {
   getTaskStages,
   groupTasksByEvent,
 } from '../utils/taskStages';
+import { CompleteButton, TaskStatusBadge } from './TaskStatus';
 
 interface MobileTaskCardListProps {
   department: WorkDeptId;
@@ -18,6 +19,8 @@ interface MobileTaskCardListProps {
   onEditTask?: (task: TaskItem) => void;
   onDeleteTask?: (task: TaskItem) => void;
   onRequestChange?: (task: TaskItem) => void;
+  /** 완료 체크를 할 수 있을 때만 넘깁니다. */
+  onToggleComplete?: (task: TaskItem) => void;
 }
 
 export const MobileTaskCardList: React.FC<MobileTaskCardListProps> = ({
@@ -29,6 +32,7 @@ export const MobileTaskCardList: React.FC<MobileTaskCardListProps> = ({
   onEditTask,
   onDeleteTask,
   onRequestChange,
+  onToggleComplete,
 }) => {
   const meta = DEPT_META[department];
   const deptTasks = tasks.filter((t) => t.department === department);
@@ -60,9 +64,19 @@ export const MobileTaskCardList: React.FC<MobileTaskCardListProps> = ({
               return (
                 <div key={t.id} className="px-4 py-3">
                   <div className="flex items-start gap-1">
+                    {onToggleComplete && (
+                      <CompleteButton task={t} onToggle={onToggleComplete} className="-ml-3 h-11 w-11" />
+                    )}
                     <div className="min-w-0 flex-1 py-1.5">
-                      <div className="break-words text-base font-semibold leading-snug text-slate-900">
-                        {t.title}
+                      <div className="flex items-start gap-1.5">
+                        <span
+                          className={`min-w-0 break-words text-base font-semibold leading-snug ${
+                            t.completed ? 'text-slate-500 line-through' : 'text-slate-900'
+                          }`}
+                        >
+                          {t.title}
+                        </span>
+                        <TaskStatusBadge task={t} today={today} />
                       </div>
                       <div
                         className={`mt-0.5 text-sm ${
@@ -102,7 +116,7 @@ export const MobileTaskCardList: React.FC<MobileTaskCardListProps> = ({
                           <dt className="w-14 shrink-0 text-slate-500">{s.label}</dt>
                           <dd
                             className={
-                              s.date < today ? 'text-slate-500' : 'font-semibold text-slate-900'
+                              t.completed || s.date < today ? 'text-slate-500' : 'font-semibold text-slate-900'
                             }
                           >
                             {formatDateDow(s.date)}

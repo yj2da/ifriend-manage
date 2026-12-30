@@ -53,7 +53,7 @@ import { TaskDetailModal } from './components/TaskDetailModal';
 import { BTN, INPUT_CLASS, Segmented } from './components/ui';
 import { downloadBackup } from './utils/backup';
 import { getTasksForMonth } from './utils/calendarEntries';
-import { formatDateDow } from './utils/taskStages';
+import { formatDateDow, isTaskRemaining } from './utils/taskStages';
 
 const SESSION_STORAGE_KEY = 'ifriend_scheduler_session_v1';
 const TERM_GATE_KEY = 'ifriend_term_selected_v1';
@@ -192,10 +192,14 @@ export function App() {
 
   // 먼저 보낸 요청의 늦은 응답이 최신 내용을 덮지 않도록 번호를 매깁니다.
   const fetchSeq = useRef(0);
+  // 완료 체크는 하나씩 차례로 저장해, 빠르게 여러 개를 눌러도 저장이 겹치지 않게 합니다.
+  const completeQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const completing = useRef(0);
   const fetchState = useCallback(
     async (auth: AuthSession, background = false) => {
       // 입력 중인 창의 내용이 새로고침으로 지워지지 않게, 창이 열려 있으면 건너뜁니다.
-      const isBusy = () => background && Boolean(document.querySelector('[role="dialog"]'));
+      const isBusy = () =>
+        background && (completing.current > 0 || Boolean(document.querySelector('[role="dialog"]')));
       if (isBusy()) return;
       const seq = ++fetchSeq.current;
       try {
@@ -339,13 +343,10 @@ export function App() {
 
   const todayStr = state?.serverToday || new Date().toISOString().slice(0, 10);
 
-  const remainingMonthTasks = useMemo(() => {
-    return monthTasks.filter((t) => {
-      const latestDate = t.uploadDate || t.finalDate || t.draftDate;
-      if (!latestDate) return true;
-      return latestDate >= todayStr;
-    });
-  }, [monthTasks, todayStr]);
+  const remainingMonthTasks = useMemo(
+    () => monthTasks.filter((t) => isTaskRemaining(t, todayStr)),
+    [monthTasks, todayStr]
+  );
 
   const filteredMonthTasks =
     taskListScope === 'remaining' ? remainingMonthTasks : monthTasks;
@@ -359,7 +360,7 @@ export function App() {
           return false;
         }
         if (taskListScope === 'remaining') {
-          return t.draftDate >= todayStr;
+          return !t.completed && t.draftDate >= todayStr;
         }
         return true;
       })
@@ -533,6 +534,32 @@ export function App() {
     if (!window.confirm(`"${task.eventName} - ${task.title}" 업무를 삭제할까요?`)) return;
     await api.deleteTask(task.id, session);
     await fetchState(session);
+  };
+
+  const handleToggleComplete = async (task: TaskItem) => {
+    if (!session) return;
+    const completed = !task.completed;
+    fetchSeq.current++; // 누르기 전에 보낸 새로고침 응답이 체크를 되돌리지 않게 합니다.
+    const show = (value: boolean) =>
+      setState((prev) =>
+        prev && {
+          ...prev,
+          tasks: prev.tasks.map((t) => (t.id === task.id ? { ...t, completed: value } : t)),
+        }
+      );
+    show(completed);
+    completing.current++;
+    const saving = completeQueue.current.then(() => api.setTaskCompleted(task.id, completed, session));
+    completeQueue.current = saving.catch(() => {});
+    try {
+      await saving;
+    } catch (err) {
+      show(!completed);
+      throw err;
+    } finally {
+      completing.current--;
+      if (completing.current === 0) await fetchState(session);
+    }
   };
 
   const handleRequestSubmit = async (
@@ -754,6 +781,9 @@ export function App() {
   const canRequestFor = (d: WorkDeptId) =>
     !isPresident && session.department === d && isEditWindowOpen;
 
+  const toggleCompleteFor = (d: WorkDeptId) =>
+    isPresident || (isDeptHead && session.department === d) ? handleToggleComplete : undefined;
+
   const canAddTask = isPresident || (isDeptHead && isEditWindowOpen);
 
   // PC 달력 옆 패널: 고른 날짜가 이 달에 없으면 오늘(또는 1일)을 보여 줍니다.
@@ -918,7 +948,7 @@ export function App() {
   const noRemaining = taskListScope === 'remaining' && remainingCount === 0 && (
     <div className="rounded-xl border border-slate-200 bg-white px-5 py-10 text-center">
       <p className="mb-4 text-sm text-slate-700">
-        {selectedMonth}월에는 오늘({formatDateDow(todayStr)}) 이후 남은 업무가 없습니다.
+        {selectedMonth}월에는 남은 업무가 없습니다.
       </p>
       <button type="button" onClick={() => setTaskListScope('all')} className={BTN.secondary}>
         전체 업무 {allCount}건 보기
@@ -1065,6 +1095,7 @@ export function App() {
                         onEditTask={openTask}
                         onDeleteTask={handleDirectDeleteTask}
                         onRequestChange={openTask}
+                        onToggleComplete={toggleCompleteFor(dept)}
                       />
                     ))}
                 </>
@@ -1403,6 +1434,7 @@ export function App() {
                             onEditTask={openTask}
                             onDeleteTask={handleDirectDeleteTask}
                             onRequestChange={openTask}
+                            onToggleComplete={toggleCompleteFor(dept)}
                           />
                         ))
                       ))}
@@ -1471,6 +1503,7 @@ export function App() {
         open={approvalOpen}
         isPresident={isPresident}
         requests={termRequests}
+        tasks={state.tasks}
         onClose={() => setApprovalOpen(false)}
         onReview={handleReviewRequest}
       />
@@ -1528,11 +1561,6 @@ export function App() {
         onBackup={() => downloadBackup(session)}
         onRestore={async (backup) => {
           await api.restore(backup.data, session);
-          await fetchState(session);
-        }}
-        onResetSeed={async () => {
-          if (!session) return;
-          await api.resetSeed(session);
           await fetchState(session);
         }}
       />

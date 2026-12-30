@@ -97,7 +97,9 @@ export const DayPanel: React.FC<DayPanelProps> = ({
                 <>
                   <span className="block break-keep text-sm font-semibold">
                     {badge && <span className={`mr-1.5 font-bold ${style.badge}`}>{badge}</span>}
-                    {text || entry.majorEvent?.title}
+                    <span className={task?.completed ? 'text-slate-500 line-through' : undefined}>
+                      {text || entry.majorEvent?.title}
+                    </span>
                   </span>
                   {(task || sub) && (
                     <span className={`mt-1 block break-keep text-xs tabular-nums ${style.sub}`}>

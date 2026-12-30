@@ -130,7 +130,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
     uploadDate: uploadDate || undefined,
     uploadNote: uploadNote.trim() || undefined,
     memo: memo.trim() || undefined,
-    completed: initialTask?.completed || false,
+    completed: false,
     presidentOnly: isRequestMode
       ? false
       : department === 'president'

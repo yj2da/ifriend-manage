@@ -78,7 +78,9 @@ const EntryPill: React.FC<{
         {badge && (
           <span className={`mr-1 font-bold ${style.badge}`}>{badge}</span>
         )}
-        {text}
+        <span className={!compact && entry.task?.completed ? 'text-slate-500 line-through' : undefined}>
+          {text}
+        </span>
       </span>
       {sub && <span className={`block tabular-nums ${style.sub}`}>{sub}</span>}
     </>

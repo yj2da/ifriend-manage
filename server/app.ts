@@ -7,11 +7,11 @@ import {
   getStorageMode,
   loadDb,
   openDb,
-  resetDbToSeed,
   runWithDb,
   saveDb,
 } from './db.ts';
 import { applyMajorEventChange } from '../shared/recommender.ts';
+import { copyTaskFields, getChangedFields, TASK_FIELDS } from '../shared/taskChanges.ts';
 import type {
   AppDatabase,
   ChangeRequest,
@@ -213,7 +213,7 @@ app.post('/api/terms', (req, res) => {
     name: name.trim(),
     year: Number(year),
     semester,
-    months: semester === 1 ? [1, 2, 3, 4, 5, 6] : [9, 10, 11, 12],
+    months: semester === 1 ? [1, 2, 3, 4, 5, 6] : [8, 9, 10, 11, 12],
   };
   db.terms.push(newTerm);
   db.activeTermId = newTerm.id;
@@ -338,19 +338,56 @@ app.post('/api/tasks', (req, res) => {
 
 app.put('/api/tasks/:id', (req, res) => {
   if (!requirePresident(req, res)) return;
+  const body = req.body as Partial<TaskItem>;
+  if (!body.title || !body.eventName || !body.department) {
+    res.status(400).json({ error: '행사명, 업무명, 부서를 입력해 주세요.' });
+    return;
+  }
   const db = loadDb();
   const idx = db.tasks.findIndex((t) => t.id === req.params.id);
   if (idx === -1) {
     res.status(404).json({ error: '업무를 찾을 수 없습니다.' });
     return;
   }
-  const merged = { ...db.tasks[idx], ...req.body, id: req.params.id };
-  if (merged.department === 'president') {
-    merged.presidentOnly = true;
-  }
-  db.tasks[idx] = merged;
+  // 입력 창의 모든 항목이 오므로, 빠진 항목은 지운 것으로 봅니다. 완료 여부는 따로 저장합니다.
+  db.tasks[idx] = {
+    ...copyTaskFields(db.tasks[idx], body, TASK_FIELDS.map(([field]) => field)),
+    presidentOnly: body.department === 'president' || Boolean(body.presidentOnly),
+  };
   saveDb(db);
   res.json(db.tasks[idx]);
+});
+
+// 완료 체크: 회장단은 모든 업무, 부장은 자기 부서 업무. 수정 요청 기간과 상관없습니다.
+app.put('/api/tasks/:id/completed', (req, res) => {
+  const auth = getRoleFromHeader(req);
+  if (!auth) {
+    res.status(401).json({ error: '접속코드가 바뀌었습니다. 다시 로그인해 주세요.' });
+    return;
+  }
+  const { completed } = req.body as { completed?: boolean };
+  if (typeof completed !== 'boolean') {
+    res.status(400).json({ error: '완료 여부가 올바르지 않습니다.' });
+    return;
+  }
+  const db = loadDb();
+  const isPres = auth.role === 'president';
+  const task = db.tasks.find(
+    (t) =>
+      t.id === req.params.id &&
+      (isPres || (!t.presidentOnly && !PRESIDENT_ONLY_TERM_IDS.has(t.termId)))
+  );
+  if (!task) {
+    res.status(404).json({ error: '업무를 찾을 수 없습니다. 이미 삭제되었을 수 있습니다.' });
+    return;
+  }
+  if (!isPres && (auth.role === 'member' || auth.department !== task.department)) {
+    res.status(403).json({ error: '우리 부서 업무만 완료로 표시할 수 있습니다.' });
+    return;
+  }
+  task.completed = completed;
+  saveDb(db);
+  res.json(task);
 });
 
 app.delete('/api/tasks/:id', (req, res) => {
@@ -471,7 +508,17 @@ app.post('/api/change-requests/:id/review', (req, res) => {
     return;
   }
 
+  if (decision !== 'approved' && decision !== 'rejected') {
+    res.status(400).json({ error: '수락 또는 반려를 골라 주세요.' });
+    return;
+  }
+
   if (decision === 'approved') {
+    const idx = db.tasks.findIndex((t) => t.id === cr.targetTaskId);
+    if (cr.action !== 'create' && idx === -1) {
+      res.status(409).json({ error: '이미 삭제된 업무라 수락할 수 없습니다. 반려로 정리해 주세요.' });
+      return;
+    }
     if (cr.action === 'create' && cr.proposedData) {
       const newTask: TaskItem = {
         id: uid('t'),
@@ -493,11 +540,14 @@ app.post('/api/change-requests/:id/review', (req, res) => {
         completed: false,
       };
       db.tasks.push(newTask);
-    } else if (cr.action === 'update' && cr.targetTaskId && cr.proposedData) {
-      const idx = db.tasks.findIndex((t) => t.id === cr.targetTaskId);
-      if (idx !== -1) {
-        db.tasks[idx] = { ...db.tasks[idx], ...cr.proposedData, id: cr.targetTaskId };
-      }
+    } else if (cr.action === 'update' && cr.proposedData) {
+      // 요청한 항목만 바꿔, 그사이 회장단이 고친 다른 항목과 완료 여부는 유지합니다.
+      const before = cr.beforeSnapshot || db.tasks[idx];
+      db.tasks[idx] = copyTaskFields(
+        db.tasks[idx],
+        cr.proposedData,
+        getChangedFields(before, cr.proposedData)
+      );
     } else if (cr.action === 'delete' && cr.targetTaskId) {
       db.tasks = db.tasks.filter((t) => t.id !== cr.targetTaskId);
     }
@@ -560,7 +610,7 @@ app.put('/api/roles', (req, res) => {
   res.json(db.roles);
 });
 
-// === Reset Demo Data ===
+// === Backup Restore ===
 const BACKUP_LISTS = [
   'terms',
   'members',
@@ -602,12 +652,6 @@ app.post('/api/restore', (req, res) => {
     changeRequests: backup.changeRequests,
   });
   res.json({ ok: true });
-});
-
-app.post('/api/reset-seed', (req, res) => {
-  if (!requirePresident(req, res)) return;
-  const db = resetDbToSeed();
-  res.json(db);
 });
 
 export default app;

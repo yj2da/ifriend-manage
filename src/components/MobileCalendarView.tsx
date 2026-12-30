@@ -52,7 +52,7 @@ const EntryCard: React.FC<{
             {badge}
           </span>
         )}
-        {text}
+        <span className={entry.task?.completed ? 'text-slate-500 line-through' : undefined}>{text}</span>
       </span>
       {sub && <span className={`block break-words text-sm tabular-nums ${style.sub}`}>{sub}</span>}
     </span>

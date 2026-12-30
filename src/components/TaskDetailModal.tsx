@@ -31,6 +31,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({ task: t, note,
   }
   if (t.uploadNote) rows.push(['업로드 채널', t.uploadNote]);
   if (t.memo) rows.push(['메모', t.memo]);
+  if (t.completed) rows.push(['상태', '완료']);
 
   return (
     <Modal

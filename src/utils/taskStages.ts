@@ -35,10 +35,26 @@ export function getTaskStages(t: TaskItem): TaskStage[] {
 
 /** 오늘 이후 가장 가까운 단계. 모두 지났으면 undefined. */
 export function getNextStage(t: TaskItem, today?: string): TaskStage | undefined {
-  if (!today) return undefined;
+  if (!today || t.completed) return undefined;
   return getTaskStages(t)
     .filter((s) => s.date >= today)
     .sort((a, b) => a.date.localeCompare(b.date))[0];
+}
+
+/** 완료 체크를 쓰기 시작한 날. 그전 업무는 완료 기록이 없으므로 지연으로 보지 않습니다. */
+const COMPLETION_SINCE = '2027-01-01';
+
+/** 마지막 단계까지 지났는데 완료로 표시되지 않은 업무입니다. */
+export function isTaskOverdue(t: TaskItem, today: string): boolean {
+  const due = getTaskStages(t).map((s) => s.date).sort().pop();
+  return !t.completed && Boolean(due && due < today && due >= COMPLETION_SINCE);
+}
+
+/** 완료되지 않은 업무 중 마감 전이거나, 날짜가 없거나, 지연된 업무입니다. */
+export function isTaskRemaining(t: TaskItem, today: string): boolean {
+  if (t.completed) return false;
+  const stages = getTaskStages(t);
+  return stages.length === 0 || stages.some((s) => s.date >= today) || isTaskOverdue(t, today);
 }
 
 /** 일주일 안으로 다가온 날짜만 D-day로 표시합니다. */

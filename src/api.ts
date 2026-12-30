@@ -136,6 +136,13 @@ export const api = {
       session
     ),
 
+  setTaskCompleted: (id: string, completed: boolean, session: AuthSession) =>
+    request<TaskItem>(
+      `/api/tasks/${id}/completed`,
+      { method: 'PUT', body: JSON.stringify({ completed }) },
+      session
+    ),
+
   deleteTask: (id: string, session: AuthSession) =>
     request<{ ok: boolean }>(
       `/api/tasks/${id}`,
@@ -214,7 +221,4 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ data }) },
       session
     ),
-
-  resetSeed: (session: AuthSession) =>
-    request<AppDatabase>('/api/reset-seed', { method: 'POST' }, session),
 };

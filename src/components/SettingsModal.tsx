@@ -26,7 +26,6 @@ interface SettingsModalProps {
   onDeleteMember: (id: string) => Promise<void>;
   onCreateTerm: (payload: { name: string; year: number; semester: 1 | 2 }) => Promise<void>;
   onSaveRoles: (roles: RoleConfig[]) => Promise<void>;
-  onResetSeed: () => Promise<void>;
   /** 모바일에서는 명단과 접속코드만 보여 줍니다. */
   isMobile: boolean;
   onBackup: () => Promise<BackupSummary>;
@@ -45,7 +44,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onDeleteMember,
   onCreateTerm,
   onSaveRoles,
-  onResetSeed,
   isMobile,
   onBackup,
   onRestore,
@@ -428,7 +426,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className={INPUT_CLASS}
                     >
                       <option value={1}>1학기 (1~6월)</option>
-                      <option value={2}>2학기 (9~12월)</option>
+                      <option value={2}>2학기 (8~12월)</option>
                     </select>
                   </div>
                   <button
@@ -569,25 +567,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   ))}
                 </div>
-              </div>
-
-              <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-4">
-                <div className="font-bold text-rose-900">데모 데이터 초기화</div>
-                <p className="mt-1 text-xs text-rose-700">
-                  테스트 후 27기 2학기 초기 샘플 데이터 상태로 되돌리고 싶을 때 사용하세요.
-                </p>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (window.confirm('정말 27기 초기 샘플 데이터로 초기화할까요?')) {
-                      await onResetSeed();
-                      onClose();
-                    }
-                  }}
-                  className="mt-3 inline-flex h-10 items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-4 font-semibold text-rose-700 hover:bg-rose-100"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" /> 초기 샘플 데이터로 리셋
-                </button>
               </div>
             </div>
           )}

@@ -208,12 +208,6 @@ export function saveDb(db: AppDatabase): void {
   ctx.dirty = true;
 }
 
-export function resetDbToSeed(): AppDatabase {
-  const seed = createSeedDatabase();
-  saveDb(seed);
-  return seed;
-}
-
 export function getStorageMode(): 'supabase' | 'local' {
   return USE_SUPABASE ? 'supabase' : 'local';
 }

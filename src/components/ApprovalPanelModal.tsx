@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRight } from 'lucide-react';
-import { DEPT_META, type ChangeRequest } from '../../shared/types';
+import { DEPT_META, type ChangeRequest, type TaskItem } from '../../shared/types';
+import { getChangedFields, getTaskField, TASK_FIELDS, type TaskField } from '../../shared/taskChanges';
 import { formatDateDow } from '../utils/taskStages';
 import { BTN, Modal, Segmented } from './ui';
 
@@ -8,14 +9,61 @@ interface ApprovalPanelModalProps {
   open: boolean;
   isPresident: boolean;
   requests: ChangeRequest[];
+  /** 대상 업무가 아직 있는지 확인할 때 씁니다. */
+  tasks: TaskItem[];
   onClose: () => void;
   onReview: (id: string, decision: 'approved' | 'rejected', note: string) => Promise<void>;
 }
+
+const FEEDBACK_NAMES: Record<string, string> = { none: '없음', all: '전체 필수', optional: '선택' };
+
+function showField(t: Partial<TaskItem>, field: TaskField): string {
+  const value = getTaskField(t, field);
+  if (field === 'feedbackType') return FEEDBACK_NAMES[value] || value;
+  if (field === 'department') return t.department ? DEPT_META[t.department].name : '';
+  return field.endsWith('Date') && value ? formatDateDow(value) : value;
+}
+
+/** 수정이면 바뀐 항목의 전과 후를, 추가·삭제면 업무 내용을 모두 보여 줍니다. */
+const RequestDetails: React.FC<{ request: ChangeRequest }> = ({ request }) => {
+  const { action, beforeSnapshot: before, proposedData: after } = request;
+  const isUpdate = action === 'update' && before && after;
+  const shown = action === 'delete' ? before : after;
+  if (!shown) return null;
+  const changed = isUpdate ? getChangedFields(before, after) : null;
+  const rows = TASK_FIELDS.filter(([field]) =>
+    changed
+      ? changed.includes(field)
+      : !['eventName', 'title', 'department'].includes(field) && getTaskField(shown, field)
+  );
+  if (rows.length === 0) return <p className="mt-1.5 text-slate-600">바뀐 내용이 없습니다.</p>;
+  return (
+    <dl className="mt-1.5 space-y-1 text-slate-700">
+      {rows.map(([field, label]) => (
+        <div key={field} className="flex gap-2">
+          <dt className="w-24 shrink-0 text-slate-600">{label}</dt>
+          <dd className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 [overflow-wrap:anywhere]">
+            {isUpdate && (
+              <>
+                <span className="text-slate-500 line-through">{showField(before, field) || '비어 있음'}</span>
+                <ArrowRight className="h-3 w-3 shrink-0 text-indigo-700" aria-label="변경 후" />
+              </>
+            )}
+            <span className={isUpdate ? 'font-bold text-indigo-700' : 'text-slate-900'}>
+              {showField(shown, field) || '지움'}
+            </span>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+};
 
 export const ApprovalPanelModal: React.FC<ApprovalPanelModalProps> = ({
   open,
   isPresident,
   requests,
+  tasks,
   onClose,
   onReview,
 }) => {
@@ -28,10 +76,12 @@ export const ApprovalPanelModal: React.FC<ApprovalPanelModalProps> = ({
     filter === 'pending' ? requests.filter((r) => r.status === 'pending') : requests;
 
   const handleDecision = async (id: string, decision: 'approved' | 'rejected') => {
-    const note =
-      decision === 'rejected'
-        ? window.prompt('반려 사유를 입력하세요 (선택):', '') || ''
-        : '수락 완료';
+    let note = '수락 완료';
+    if (decision === 'rejected') {
+      const input = window.prompt('이 요청을 반려할까요? 사유를 적으면 부장이 볼 수 있습니다. (선택)', '');
+      if (input === null) return;
+      note = input.trim();
+    }
     setBusyId(id);
     try {
       await onReview(id, decision, note);
@@ -73,6 +123,10 @@ export const ApprovalPanelModal: React.FC<ApprovalPanelModalProps> = ({
               const deptMeta = DEPT_META[req.department];
               const before = req.beforeSnapshot;
               const after = req.proposedData;
+              const isGone =
+                req.status === 'pending' &&
+                req.action !== 'create' &&
+                !tasks.some((t) => t.id === req.targetTaskId);
               return (
                 <div
                   key={req.id}
@@ -121,56 +175,7 @@ export const ApprovalPanelModal: React.FC<ApprovalPanelModalProps> = ({
                     <div className="text-base font-bold text-slate-900">
                       {before?.eventName || after?.eventName} — {before?.title || after?.title}
                     </div>
-                    {req.action === 'update' && before && after && (
-                      <div className="mt-1.5 space-y-1 text-slate-700">
-                        {after.assignee !== undefined && after.assignee !== before.assignee && (
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-slate-600">담당자:</span>
-                            <span className="line-through text-slate-500">{before.assignee}</span>
-                            <ArrowRight className="h-3 w-3 text-indigo-700" />
-                            <span className="font-bold text-indigo-700">{after.assignee}</span>
-                          </div>
-                        )}
-                        {after.draftDate !== undefined && after.draftDate !== before.draftDate && (
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-slate-600">초안일:</span>
-                            <span className="line-through text-slate-500">
-                              {formatDateDow(before.draftDate)}
-                            </span>
-                            <ArrowRight className="h-3 w-3 text-indigo-700" />
-                            <span className="font-bold text-indigo-700">
-                              {formatDateDow(after.draftDate)}
-                            </span>
-                          </div>
-                        )}
-                        {after.finalDate !== undefined && after.finalDate !== before.finalDate && (
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-slate-600">최종/제출일:</span>
-                            <span className="line-through text-slate-500">
-                              {formatDateDow(before.finalDate)}
-                            </span>
-                            <ArrowRight className="h-3 w-3 text-indigo-700" />
-                            <span className="font-bold text-indigo-700">
-                              {formatDateDow(after.finalDate)}
-                            </span>
-                          </div>
-                        )}
-                        {after.title !== undefined && after.title !== before.title && (
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-slate-600">업무명:</span>
-                            <span className="line-through text-slate-500">{before.title}</span>
-                            <ArrowRight className="h-3 w-3 text-indigo-700" />
-                            <span className="font-bold text-indigo-700">{after.title}</span>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    {req.action === 'create' && after && (
-                      <div className="mt-1 text-slate-600">
-                        담당자: {after.assignee || '미배정'} · 초안: {formatDateDow(after.draftDate)} · 최종:{' '}
-                        {formatDateDow(after.finalDate)}
-                      </div>
-                    )}
+                    <RequestDetails request={req} />
                     <div className="mt-2 border-t border-slate-200 pt-1.5 text-slate-700">
                       <span className="font-semibold text-slate-600">사유:</span> {req.reason}
                     </div>
@@ -180,6 +185,13 @@ export const ApprovalPanelModal: React.FC<ApprovalPanelModalProps> = ({
                       </div>
                     )}
                   </div>
+
+                  {isGone && (
+                    <p className="mt-3 break-keep rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950">
+                      이미 삭제된 업무라 수락할 수 없습니다.
+                      {isPresident && ' 반려로 정리해 주세요.'}
+                    </p>
+                  )}
 
                   {isPresident && req.status === 'pending' && (
                     <div className="mt-3 flex justify-end gap-2">
@@ -193,7 +205,7 @@ export const ApprovalPanelModal: React.FC<ApprovalPanelModalProps> = ({
                       </button>
                       <button
                         type="button"
-                        disabled={busyId === req.id}
+                        disabled={busyId === req.id || isGone}
                         onClick={() => handleDecision(req.id, 'approved')}
                         className={BTN.primary}
                       >

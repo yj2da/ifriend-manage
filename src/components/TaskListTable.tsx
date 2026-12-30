@@ -9,6 +9,7 @@ import {
   groupTasksByEvent,
   type TaskStage,
 } from '../utils/taskStages';
+import { CompleteButton, TaskStatusBadge } from './TaskStatus';
 
 interface TaskListTableProps {
   department: WorkDeptId;
@@ -20,6 +21,8 @@ interface TaskListTableProps {
   onEditTask?: (task: TaskItem) => void;
   onDeleteTask?: (task: TaskItem) => void;
   onRequestChange?: (task: TaskItem) => void;
+  /** 완료 체크를 할 수 있을 때만 넘깁니다. */
+  onToggleComplete?: (task: TaskItem) => void;
 }
 
 const StageCell: React.FC<{ stage?: TaskStage; isNext: boolean; today?: string; stacked: boolean }> = ({
@@ -58,6 +61,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
   onEditTask,
   onDeleteTask,
   onRequestChange,
+  onToggleComplete,
 }) => {
   const meta = DEPT_META[department];
   const deptTasks = tasks.filter((t) => t.department === department);
@@ -148,21 +152,37 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({
                       }`}
                     >
                       <td className={`${cell} break-keep align-top`}>
-                        <div className="font-semibold text-slate-900">
-                          {onEditTask ? (
-                            <button type="button" className="text-left hover:underline">
-                              {t.title}
-                            </button>
-                          ) : (
-                            t.title
+                        <div className="flex items-start gap-1">
+                          {onToggleComplete && (
+                            <CompleteButton
+                              task={t}
+                              onToggle={onToggleComplete}
+                              className="-ml-2 -mt-1.5 h-9 w-9"
+                            />
                           )}
-                          {t.presidentOnly && (
-                            <span className="mt-0.5 block w-fit text-xs font-medium text-slate-500">
-                              회장단 전용
-                            </span>
-                          )}
+                          <div className="min-w-0">
+                            <div
+                              className={`font-semibold ${
+                                t.completed && !compactForPrint
+                                  ? 'text-slate-500 line-through'
+                                  : 'text-slate-900'
+                              }`}
+                            >
+                              {onEditTask ? (
+                                <button type="button" className={`text-left hover:underline ${t.completed ? 'line-through' : ''}`}>
+                                  {t.title}
+                                </button>
+                              ) : (
+                                t.title
+                              )}
+                            </div>
+                            {today && !compactForPrint && <TaskStatusBadge task={t} today={today} />}
+                            {t.presidentOnly && (
+                              <div className="mt-0.5 text-xs font-medium text-slate-500">회장단 전용</div>
+                            )}
+                            {t.memo && <div className="mt-0.5 text-xs text-slate-600">{t.memo}</div>}
+                          </div>
                         </div>
-                        {t.memo && <div className="mt-0.5 text-xs text-slate-600">{t.memo}</div>}
                       </td>
                       <td
                         className={`${cell} break-keep align-top ${
