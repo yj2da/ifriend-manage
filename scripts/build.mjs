@@ -1,7 +1,9 @@
 import * as esbuild from 'esbuild-wasm';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { compile } from 'tailwindcss';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -30,7 +32,34 @@ await esbuild.build({
   },
 });
 
+// 휴대폰에서 화면이 뜬 뒤 스타일이 바뀌며 밀리지 않도록 CSS를 미리 만들어 둡니다.
+console.log('[build] Compiling Tailwind CSS...');
+const require = createRequire(import.meta.url);
 const themeCss = fs.readFileSync(path.join(rootDir, 'src', 'theme.css'), 'utf-8');
+const tailwind = await compile(`@import "tailwindcss";\n${themeCss}`, {
+  base: rootDir,
+  loadStylesheet: async (id, base) => {
+    const file = require.resolve(id === 'tailwindcss' ? 'tailwindcss/index.css' : id);
+    return { path: file, base, content: fs.readFileSync(file, 'utf-8') };
+  },
+});
+const sources = ['src', 'shared'].flatMap((dir) =>
+  fs
+    .readdirSync(path.join(rootDir, dir), { recursive: true })
+    .filter((name) => /\.tsx?$/.test(name))
+    .map((name) => fs.readFileSync(path.join(rootDir, dir, name), 'utf-8'))
+);
+// body에 쓰는 클래스는 아래 HTML에만 있어 함께 넣습니다.
+const BODY_CLASS = 'bg-slate-50 text-slate-900 antialiased';
+const candidates = new Set([BODY_CLASS, ...sources].join(' ').match(/[^<>"'`\s]*[^<>"'`\s:]/g));
+const { code: appCss } = await esbuild.transform(tailwind.build([...candidates]), {
+  loader: 'css',
+  minify: true,
+  target: ['safari16', 'chrome111'],
+});
+fs.writeFileSync(path.join(distDir, 'app.css'), appCss, 'utf-8');
+
+const version = Date.now();
 
 const html = `<!doctype html>
 <html lang="ko">
@@ -44,11 +73,7 @@ const html = `<!doctype html>
       crossorigin
       href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
     />
-    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
-    <style type="text/tailwindcss">
-@import "tailwindcss";
-${themeCss}
-    </style>
+    <link rel="stylesheet" href="/app.css?v=${version}" />
     <style>
       html, body {
         max-width: 100%;
@@ -69,12 +94,9 @@ ${themeCss}
         text-align: left;
       }
       @media (max-width: 767px) {
-        input[type="text"], input[type="password"], textarea {
-          font-size: 16px;
-        }
-        input[type="date"] {
-          font-size: 14px;
-          min-height: 36px;
+        /* 아이폰은 16px보다 작은 입력칸을 누르면 화면을 확대해 옆으로 밀립니다. */
+        input, select, textarea {
+          font-size: 16px !important;
         }
       }
       .safe-bottom {
@@ -112,9 +134,9 @@ ${themeCss}
       }
     </style>
   </head>
-  <body class="bg-slate-50 text-slate-900 antialiased">
+  <body class="${BODY_CLASS}">
     <div id="root"></div>
-    <script type="module" src="/app.js?v=${Date.now()}"></script>
+    <script type="module" src="/app.js?v=${version}"></script>
   </body>
 </html>
 `;
@@ -139,7 +161,7 @@ if (process.env.VERCEL || process.argv.includes('--vercel')) {
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(path.join(outDir, 'static'), { recursive: true });
   fs.mkdirSync(funcDir, { recursive: true });
-  for (const file of ['index.html', 'app.js']) {
+  for (const file of ['index.html', 'app.js', 'app.css']) {
     fs.copyFileSync(path.join(distDir, file), path.join(outDir, 'static', file));
   }
   await esbuild.build({

@@ -60,7 +60,8 @@ const TERM_GATE_KEY = 'ifriend_term_selected_v1';
 const PUBLIC_DEPTS: DeptId[] = ['all', 'planning', 'pr', 'admin', 'translation', 'mission'];
 const PRESIDENT_DEPTS: DeptId[] = ['all', 'president', 'planning', 'pr', 'admin', 'translation', 'mission'];
 
-const NAV_ITEM = 'flex min-h-13 flex-col items-center justify-center gap-0.5 rounded-lg';
+const NAV_ITEM = 'flex min-h-13 flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-lg';
+const NAV_ICON = 'relative flex h-7 w-11 items-center justify-center rounded-full';
 const SIDE_ITEM =
   'flex h-10 w-full items-center gap-2.5 rounded-lg px-3 text-sm font-medium text-slate-700 transition hover:bg-slate-100';
 
@@ -69,6 +70,12 @@ function getDefaultMonth(term: Term | null | undefined, today: string): number {
   if (!term) return 1;
   const [year, month] = today.split('-').map(Number);
   return term.year === year && term.months.includes(month) ? month : term.months[0] || 1;
+}
+
+/** 모바일 부서 줄에서 고른 부서가 화면 밖에 있으면 가운데로 옮깁니다. */
+function centerInRow(el: HTMLElement | null) {
+  const row = el?.parentElement;
+  if (el && row) row.scrollLeft = el.offsetLeft - (row.clientWidth - el.offsetWidth) / 2;
 }
 
 const REFRESH_MS = 30_000;
@@ -610,7 +617,7 @@ export function App() {
 
   if (!session) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10 text-slate-900">
+      <div className="flex min-h-dvh items-center justify-center bg-slate-50 px-4 py-10 text-slate-900">
         <div className="w-full max-w-sm">
           <div className="text-center">
             <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-700">
@@ -662,13 +669,13 @@ export function App() {
   if (!state || !activeTerm) {
     if (!errorMsg) {
       return (
-        <div className="flex min-h-screen items-center justify-center bg-slate-50 text-base font-semibold text-slate-700">
+        <div className="flex min-h-dvh items-center justify-center bg-slate-50 text-base font-semibold text-slate-700">
           일정을 불러오는 중...
         </div>
       );
     }
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-slate-50 p-6 text-center">
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-slate-50 p-6 text-center">
         <div className="text-base font-bold text-rose-700">일정을 불러오지 못했습니다</div>
         <div className="break-keep text-sm text-slate-700">{errorMsg}</div>
         <div className="flex gap-2">
@@ -686,7 +693,7 @@ export function App() {
   if (isPresident && !termId) {
     const terms = [...state.terms].sort((a, b) => b.year - a.year || b.semester - a.semester);
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10 text-slate-900">
+      <div className="flex min-h-dvh items-center justify-center bg-slate-50 px-4 py-10 text-slate-900">
         <div className="w-full max-w-2xl">
           <div className="text-center">
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">기수 선택</h1>
@@ -920,7 +927,7 @@ export function App() {
   );
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 md:bg-white">
+    <div className="min-h-dvh bg-slate-50 text-slate-900 md:bg-white">
       {/* Main Interactive App (Hidden during Print) */}
       <div className="no-print">
         {isMobileUI ? (
@@ -928,8 +935,8 @@ export function App() {
           <div
             className={
               isSmallScreen
-                ? 'min-h-screen w-full'
-                : 'mx-auto min-h-screen w-full max-w-[420px] border-x border-slate-200 bg-slate-50 shadow-xl'
+                ? 'min-h-dvh w-full'
+                : 'mx-auto min-h-dvh w-full max-w-[420px] border-x border-slate-200 bg-slate-50 shadow-xl'
             }
           >
             <header className="sticky top-0 z-30 space-y-2 border-b border-slate-200 bg-white px-3 py-2">
@@ -951,7 +958,7 @@ export function App() {
                 >
                   {state.terms.map((t) => (
                     <option key={t.id} value={t.id}>
-                      {t.name} {t.semester}학기 ({t.year})
+                      {t.name} {t.semester}학기
                     </option>
                   ))}
                 </select>
@@ -993,11 +1000,12 @@ export function App() {
               <div
                 role="group"
                 aria-label="부서 선택"
-                className="-mx-3 flex gap-2 overflow-x-auto px-3 [scrollbar-width:none]"
+                className="relative -mx-3 flex gap-2 overflow-x-auto px-3 [scrollbar-width:none]"
               >
                 {visibleDepts.map((d) => (
                   <button
                     key={d}
+                    ref={selectedDept === d ? centerInRow : undefined}
                     type="button"
                     aria-pressed={selectedDept === d}
                     onClick={() => setSelectedDept(d)}
@@ -1084,7 +1092,9 @@ export function App() {
                 onClick={() => setMobileTab('calendar')}
                 className={`${NAV_ITEM} ${mobileTab === 'calendar' ? 'text-indigo-700' : 'text-slate-600'}`}
               >
-                <Calendar className="h-5 w-5" />
+                <span className={NAV_ICON}>
+                  <Calendar className="h-5 w-5" />
+                </span>
                 달력
               </button>
               <button
@@ -1093,7 +1103,9 @@ export function App() {
                 onClick={() => setMobileTab('list')}
                 className={`${NAV_ITEM} ${mobileTab === 'list' ? 'text-indigo-700' : 'text-slate-600'}`}
               >
-                <ClipboardList className="h-5 w-5" />
+                <span className={NAV_ICON}>
+                  <ClipboardList className="h-5 w-5" />
+                </span>
                 업무표
               </button>
               {!isMemberOnly && (
@@ -1103,7 +1115,7 @@ export function App() {
                     onClick={() => (isPresident ? setEventModal('new') : openTaskCreate())}
                     className={`${NAV_ITEM} text-slate-600`}
                   >
-                    <span className="flex h-7 w-11 items-center justify-center rounded-full bg-indigo-200 text-indigo-950">
+                    <span className={`${NAV_ICON} bg-indigo-200 text-indigo-950`}>
                       <Plus className="h-5 w-5" />
                     </span>
                     {isPresident ? '일정 등록' : '추가 요청'}
@@ -1111,15 +1123,17 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => setApprovalOpen(true)}
-                    className={`${NAV_ITEM} relative text-slate-600`}
+                    className={`${NAV_ITEM} text-slate-600`}
                   >
-                    <Inbox className="h-5 w-5" />
+                    <span className={NAV_ICON}>
+                      <Inbox className="h-5 w-5" />
+                      {pendingCount > 0 && (
+                        <span className="absolute -top-0.5 left-7 min-w-5 rounded-full bg-rose-200 px-1 text-center text-xs font-bold leading-5 text-rose-950">
+                          {pendingCount}
+                        </span>
+                      )}
+                    </span>
                     {isPresident ? '요청함' : '내 요청'}
-                    {pendingCount > 0 && (
-                      <span className="absolute left-1/2 top-0.5 ml-1.5 min-w-5 rounded-full bg-rose-200 px-1 text-center text-xs font-bold leading-5 text-rose-950">
-                        {pendingCount}
-                      </span>
-                    )}
                   </button>
                 </>
               )}
@@ -1128,7 +1142,9 @@ export function App() {
                 onClick={() => setPrintOpen(true)}
                 className={`${NAV_ITEM} text-slate-600`}
               >
-                <Printer className="h-5 w-5" />
+                <span className={NAV_ICON}>
+                  <Printer className="h-5 w-5" />
+                </span>
                 PDF
               </button>
             </nav>
@@ -1508,7 +1524,8 @@ export function App() {
             await fetchState(session);
           }
         }}
-        onBackup={isMobileUI ? undefined : () => downloadBackup(session)}
+        isMobile={isMobileUI}
+        onBackup={() => downloadBackup(session)}
         onRestore={async (backup) => {
           await api.restore(backup.data, session);
           await fetchState(session);

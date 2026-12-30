@@ -27,8 +27,9 @@ interface SettingsModalProps {
   onCreateTerm: (payload: { name: string; year: number; semester: 1 | 2 }) => Promise<void>;
   onSaveRoles: (roles: RoleConfig[]) => Promise<void>;
   onResetSeed: () => Promise<void>;
-  /** PC 화면에서만 넘깁니다. 없으면 백업 메뉴를 숨깁니다. */
-  onBackup?: () => Promise<BackupSummary>;
+  /** 모바일에서는 명단과 접속코드만 보여 줍니다. */
+  isMobile: boolean;
+  onBackup: () => Promise<BackupSummary>;
   onRestore: (backup: BackupFile) => Promise<void>;
 }
 
@@ -45,10 +46,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onCreateTerm,
   onSaveRoles,
   onResetSeed,
+  isMobile,
   onBackup,
   onRestore,
 }) => {
-  const [tab, setTab] = useState<'rules' | 'members' | 'pins' | 'backup'>('rules');
+  const [pickedTab, setTab] = useState<'rules' | 'members' | 'pins' | 'backup'>('rules');
+  const tab = isMobile && pickedTab !== 'pins' ? 'members' : pickedTab;
   const [backupResult, setBackupResult] = useState<BackupSummary | null>(null);
   const [backupError, setBackupError] = useState('');
   const [restoreFile, setRestoreFile] = useState<BackupFile | null>(null);
@@ -160,7 +163,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleBackup = async () => {
-    if (!onBackup) return;
     setSaving(true);
     setBackupResult(null);
     setBackupError('');
@@ -215,13 +217,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     <Modal title="회장단 설정" size="xl" onClose={onClose}>
       <Segmented
         label="설정 메뉴"
+        fill={isMobile}
         value={tab}
         onChange={setTab}
         options={[
-          { value: 'rules', label: '추천 규칙' },
+          ...(isMobile ? [] : [{ value: 'rules' as const, label: '추천 규칙' }]),
           { value: 'members', label: '명단·기수' },
           { value: 'pins', label: '접속코드' },
-          ...(onBackup ? [{ value: 'backup' as const, label: '백업' }] : []),
+          ...(isMobile ? [] : [{ value: 'backup' as const, label: '백업' }]),
         ]}
       />
       <div className="text-sm">
@@ -398,14 +401,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="border-b border-slate-200 pb-6"
               >
                 <div className="mb-3 text-base font-bold text-slate-900">새 기수 / 학기 생성</div>
-                <div className="flex flex-wrap items-end gap-3">
+                <div className="grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap">
                   <div>
                     <label className={LABEL_CLASS}>기수명</label>
                     <input
                       type="text"
                       value={tName}
                       onChange={(e) => setTName(e.target.value)}
-                      className={`${INPUT_CLASS} !w-24`}
+                      className={`${INPUT_CLASS} sm:!w-24`}
                     />
                   </div>
                   <div>
@@ -414,7 +417,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       type="number"
                       value={tYear}
                       onChange={(e) => setTYear(Number(e.target.value))}
-                      className={`${INPUT_CLASS} !w-24`}
+                      className={`${INPUT_CLASS} sm:!w-24`}
                     />
                   </div>
                   <div>
@@ -445,7 +448,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
                 <form
                   onSubmit={handleAddMember}
-                  className="mb-3 flex flex-wrap items-end gap-3"
+                  className="mb-3 grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap"
                 >
                   <div>
                     <label className={LABEL_CLASS}>이름</label>
@@ -455,7 +458,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       value={mName}
                       onChange={(e) => setMName(e.target.value)}
                       placeholder="예: 홍길동"
-                      className={`${INPUT_CLASS} !w-28`}
+                      className={`${INPUT_CLASS} sm:!w-28`}
                     />
                   </div>
                   <div>
@@ -480,7 +483,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       value={mRole}
                       onChange={(e) => setMRole(e.target.value)}
                       placeholder="부장 / 부원"
-                      className={`${INPUT_CLASS} !w-24`}
+                      className={`${INPUT_CLASS} sm:!w-24`}
                     />
                   </div>
                   <button
@@ -498,9 +501,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       key={m.id}
                       className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2"
                     >
-                      <div>
-                        <span className="font-bold text-slate-900">{m.name}</span>
-                        <span className="ml-1.5 text-xs text-slate-600">
+                      <div className="min-w-0">
+                        <span className="block font-bold text-slate-900">{m.name}</span>
+                        <span className="block break-keep text-xs text-slate-600">
                           {m.department === 'president' ? '회장단' : DEPT_META[m.department].shortName}
                           {m.roleLabel ? ` · ${m.roleLabel}` : ''}
                         </span>
@@ -511,7 +514,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           if (window.confirm(`${m.name} 님을 명단에서 삭제할까요?`)) onDeleteMember(m.id);
                         }}
                         aria-label={`${m.name} 삭제`}
-                        className="rounded-lg p-2 text-slate-600 hover:text-rose-700 hover:bg-rose-50 hover:text-rose-600"
+                        className="-mr-1.5 shrink-0 rounded-lg p-2 text-slate-600 hover:bg-rose-50 hover:text-rose-700"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -589,7 +592,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           )}
 
-          {tab === 'backup' && onBackup && (
+          {tab === 'backup' && (
             <div className="max-w-xl space-y-4">
               <div>
                 <div className="text-base font-bold text-slate-900">백업 파일 저장</div>

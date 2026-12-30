@@ -84,7 +84,7 @@ export const Modal: React.FC<ModalProps> = ({
 
   const content = (
     <>
-      <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-6">{children}</div>
+      <div className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">{children}</div>
       {footer && (
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 px-5 py-3.5 sm:px-6">
           {footer}
