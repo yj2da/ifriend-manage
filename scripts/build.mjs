@@ -67,6 +67,11 @@ const html = `<!doctype html>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>아이프렌드 업무일정 관리 (i-Friend Scheduler)</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="apple-mobile-web-app-title" content="아이프렌드" />
     <link
       rel="stylesheet"
       as="style"
@@ -153,6 +158,10 @@ const html = `<!doctype html>
 
 fs.writeFileSync(path.join(distDir, 'index.html'), html, 'utf-8');
 
+// 홈 화면·브라우저 탭 아이콘
+const publicDir = path.join(rootDir, 'public');
+fs.cpSync(publicDir, distDir, { recursive: true });
+
 console.log('[build] Bundling Express server with esbuild-wasm...');
 await esbuild.build({
   entryPoints: [path.join(rootDir, 'server', 'index.ts')],
@@ -174,6 +183,7 @@ if (process.env.VERCEL || process.argv.includes('--vercel')) {
   for (const file of ['index.html', 'app.js', 'app.css']) {
     fs.copyFileSync(path.join(distDir, file), path.join(outDir, 'static', file));
   }
+  fs.cpSync(publicDir, path.join(outDir, 'static'), { recursive: true });
   await esbuild.build({
     entryPoints: [path.join(rootDir, 'server', 'app.ts')],
     bundle: true,
