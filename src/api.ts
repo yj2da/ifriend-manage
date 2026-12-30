@@ -115,6 +115,9 @@ export const api = {
       session
     ),
 
+  deleteTerm: (id: string, session: AuthSession) =>
+    request<{ ok: boolean }>(`/api/terms/${id}`, { method: 'DELETE' }, session),
+
   deleteMajorEvent: (id: string, deleteTasks: boolean, session: AuthSession) =>
     request<{ ok: boolean }>(
       `/api/major-events/${id}?deleteTasks=${deleteTasks ? 'true' : 'false'}`,

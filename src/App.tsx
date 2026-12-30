@@ -46,7 +46,7 @@ import { TaskEditorModal } from './components/TaskEditorModal';
 import { SettingsModal } from './components/SettingsModal';
 import { LoginModal } from './components/LoginModal';
 import { ApprovalPanelModal } from './components/ApprovalPanelModal';
-import { EditWindowModal } from './components/EditWindowModal';
+import { EditWindowModal, isDefaultWindowNote } from './components/EditWindowModal';
 import { PrintModal, type PrintConfig } from './components/PrintModal';
 import { PrintView } from './components/PrintView';
 import { SemesterRecommendModal } from './components/SemesterRecommendModal';
@@ -534,14 +534,15 @@ export function App() {
     await fetchState(session);
   };
 
-  const handleDeleteMajorEvent = async (ev: MajorEvent) => {
-    if (!session || !isPresident) return;
-    const withTasks = window.confirm(
-      `"${ev.title}" 일정을 삭제할까요?\n확인: 연결된 추천 업무도 함께 삭제\n취소: 삭제 취소`
-    );
-    if (!withTasks) return;
+  /** 삭제했으면 true, 취소했으면 false입니다. */
+  const handleDeleteMajorEvent = async (ev: MajorEvent): Promise<boolean> => {
+    if (!session || !isPresident) return false;
+    const linked = termTasks.filter((t) => t.majorEventId === ev.id).length;
+    const effect = linked > 0 ? `\n연결된 업무 ${linked}건도 함께 삭제됩니다.` : '';
+    if (!window.confirm(`"${ev.title}" 일정을 삭제할까요?${effect}\n되돌릴 수 없습니다.`)) return false;
     await api.deleteMajorEvent(ev.id, true, session);
     await fetchState(session);
+    return true;
   };
 
   const handleDirectSaveTask = async (payload: Omit<TaskItem, 'id'>, existingId?: string) => {
@@ -970,7 +971,7 @@ export function App() {
           )}
           {selectedMonth}월 {isPublished ? '공개' : '비공개'}
         </div>
-        <div className="mt-0.5 text-xs text-slate-600">
+        <div className="mt-0.5 break-keep text-xs text-slate-600">
           {isPublished
             ? '부장·부원 모두 볼 수 있음'
             : currentEditWindow
@@ -1020,6 +1021,14 @@ export function App() {
             ? `${formatDateDow(currentEditWindow.startDate)} ~ ${formatDateDow(currentEditWindow.endDate)}`
             : '설정된 기간 없음'}
         </div>
+        {currentEditWindow?.forceOpen && (
+          <div className="mt-0.5 break-keep text-xs text-slate-600">날짜와 상관없이 열어 둠</div>
+        )}
+        {currentEditWindow?.note && !isDefaultWindowNote(currentEditWindow.note) && (
+          <p className="mt-1.5 break-keep text-xs text-slate-800 [overflow-wrap:anywhere]">
+            {currentEditWindow.note}
+          </p>
+        )}
       </div>
       {isPresident && (
         <button
@@ -1676,6 +1685,7 @@ export function App() {
           members={termMembers}
           onClose={() => setEventModal(null)}
           onSubmit={handleCreateMajorEvent}
+          onDelete={handleDeleteMajorEvent}
           onUpdate={async (changes, moveTasks) => {
             if (eventModal !== 'new') await handleUpdateMajorEvent(eventModal.id, changes, moveTasks);
           }}
@@ -1753,6 +1763,16 @@ export function App() {
           const created = await api.createTerm(payload, session);
           await fetchState(session);
           chooseTerm(created.id);
+        }}
+        canDeleteTerm={
+          activeTerm.id !== '28-1' &&
+          [termMembers, termMajorEvents, termTasks, termRequests].every((list) => list.length === 0)
+        }
+        onDeleteTerm={async () => {
+          await api.deleteTerm(activeTerm.id, session);
+          setSettingsOpen(false);
+          chooseTerm(null);
+          await fetchState(session);
         }}
         onSaveRoles={async (roles: RoleConfig[]) => {
           if (!session) return;

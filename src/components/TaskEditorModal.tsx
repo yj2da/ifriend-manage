@@ -162,10 +162,18 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
 
   const handleDelete = async () => {
     if (!initialTask) return;
+    if (isRequestMode) {
+      if (!reason.trim()) {
+        alert('삭제가 필요한 이유를 아래 요청 사유에 적어 주세요.');
+        document.getElementById('request-reason')?.focus();
+        return;
+      }
+      if (!window.confirm(`"${initialTask.title}" 업무를 삭제해 달라고 요청할까요?`)) return;
+    }
     setSaving(true);
     try {
       if (isRequestMode && onRequestSubmit) {
-        await onRequestSubmit('delete', undefined, reason || '업무 삭제 요청', initialTask);
+        await onRequestSubmit('delete', undefined, reason, initialTask);
       } else if (onDirectDelete) {
         // 삭제를 취소하면 고치던 내용을 그대로 둡니다.
         if (!(await onDirectDelete(initialTask))) return;
@@ -463,6 +471,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
                   회장단에게 전달할 요청 사유 *
                 </label>
                 <textarea
+                  id="request-reason"
                   required
                   rows={2}
                   value={reason}

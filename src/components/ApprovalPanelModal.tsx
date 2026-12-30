@@ -67,7 +67,8 @@ export const ApprovalPanelModal: React.FC<ApprovalPanelModalProps> = ({
   onClose,
   onReview,
 }) => {
-  const [filter, setFilter] = useState<'pending' | 'all'>('pending');
+  // 부장은 수락·반려 결과를 보러 오므로 처리된 요청까지 먼저 보여 줍니다.
+  const [filter, setFilter] = useState<'pending' | 'all'>(isPresident ? 'pending' : 'all');
   const [busyId, setBusyId] = useState<string | null>(null);
 
   if (!open) return null;

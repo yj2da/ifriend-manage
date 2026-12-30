@@ -16,6 +16,10 @@ interface EditWindowModalProps {
   onDelete: (key: string) => Promise<void>;
 }
 
+/** 예전에 자동으로 채우던 문구입니다. 제목과 같은 말이라 화면에는 보여 주지 않습니다. */
+export const isDefaultWindowNote = (note: string) =>
+  /^\d+월 일정 부장단 수정 요청 가능 기간$/.test(note.trim());
+
 export const EditWindowModal: React.FC<EditWindowModalProps> = ({
   open,
   termId,
@@ -39,14 +43,15 @@ export const EditWindowModal: React.FC<EditWindowModalProps> = ({
       setStartDate(currentWindow.startDate);
       setEndDate(currentWindow.endDate);
       setForceOpen(Boolean(currentWindow.forceOpen));
-      setNote(currentWindow.note || '');
+      const saved = currentWindow.note || '';
+      setNote(isDefaultWindowNote(saved) ? '' : saved);
     } else {
       const prevMonth = month === 1 ? 12 : month - 1;
       const prevYear = month === 1 ? year - 1 : year;
       setStartDate(`${prevYear}-${String(prevMonth).padStart(2, '0')}-25`);
       setEndDate(`${year}-${String(month).padStart(2, '0')}-05`);
       setForceOpen(false);
-      setNote(`${month}월 일정 부장단 수정 요청 가능 기간`);
+      setNote('');
     }
   }, [open, currentWindow, year, month]);
 
@@ -137,6 +142,7 @@ export const EditWindowModal: React.FC<EditWindowModalProps> = ({
               <input
                 type="date"
                 required
+                min={startDate}
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
                 className={INPUT_CLASS}
@@ -155,7 +161,7 @@ export const EditWindowModal: React.FC<EditWindowModalProps> = ({
           </label>
 
           <div>
-            <label className={LABEL_CLASS}>안내 메모</label>
+            <label className={LABEL_CLASS}>부장에게 보일 메모 (선택)</label>
             <input
               type="text"
               value={note}

@@ -23,6 +23,9 @@ interface SettingsModalProps extends MemberActions {
   onClose: () => void;
   onSaveRules: (rules: RecommendationRule[]) => Promise<void>;
   onCreateTerm: (payload: { name: string; year: number; semester: 1 | 2 }) => Promise<void>;
+  /** 일정, 업무, 명단이 하나도 없는 학기만 지울 수 있습니다. */
+  canDeleteTerm: boolean;
+  onDeleteTerm: () => Promise<void>;
   onSaveRoles: (roles: RoleConfig[]) => Promise<void>;
   /** 모바일에서는 명단과 접속코드만 보여 줍니다. */
   isMobile: boolean;
@@ -43,6 +46,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdateMember,
   onDeleteMember,
   onCreateTerm,
+  canDeleteTerm,
+  onDeleteTerm,
   onSaveRoles,
   isMobile,
   onBackup,
@@ -60,9 +65,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [ruleFilter, setRuleFilter] = useState<'regular_event' | 'small_group'>('regular_event');
 
   // New Term Form
-  const [tName, setTName] = useState('28기');
-  const [tYear, setTYear] = useState(2027);
-  const [tSem, setTSem] = useState<1 | 2>(1);
+  // 지금 보는 학기의 다음 학기를 미리 채웁니다.
+  const [tName, setTName] = useState(activeTerm.name);
+  const [tYear, setTYear] = useState(activeTerm.year);
+  const [tSem, setTSem] = useState<1 | 2>(2);
 
   const [saving, setSaving] = useState(false);
 
@@ -74,6 +80,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setBackupError('');
     }
   }, [open, rules, roles]);
+
+  React.useEffect(() => {
+    const gen = Number(activeTerm.name.match(/^(\d+)기$/)?.[1]);
+    const isSecond = activeTerm.semester === 2;
+    setTName(isSecond && gen ? `${gen + 1}기` : activeTerm.name);
+    setTYear(activeTerm.year + (isSecond ? 1 : 0));
+    setTSem(isSecond ? 1 : 2);
+  }, [open, activeTerm]);
 
   React.useEffect(() => {
     setRestoreFile(null);
@@ -119,6 +133,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleCreateTerm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!tName.trim()) return;
+    if (!window.confirm(`${tYear}년 ${tName.trim()} ${tSem}학기를 새로 만들까요?`)) return;
     setSaving(true);
     try {
       await onCreateTerm({ name: tName.trim(), year: Number(tYear), semester: tSem });
@@ -128,10 +143,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const handleSavePins = async () => {
+  const handleDeleteTerm = async () => {
+    if (!window.confirm(`비어 있는 ${activeTerm.name} ${activeTerm.semester}학기를 삭제할까요?`)) return;
     setSaving(true);
     try {
-      await onSaveRoles(localRoles);
+      await onDeleteTerm();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSavePins = async () => {
+    const next = localRoles.map((r) => ({ ...r, pin: r.pin.trim() }));
+    const empty = next.find((r) => !r.pin);
+    if (empty) {
+      alert(`${empty.label} 접속코드가 비어 있습니다. 비워 두면 로그인할 수 없어 저장하지 않았습니다.`);
+      return;
+    }
+    setSaving(true);
+    try {
+      await onSaveRoles(next);
       alert('역할별 접속코드(PIN)가 저장되었습니다.');
     } finally {
       setSaving(false);
@@ -415,6 +446,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     + 학기 생성
                   </button>
                 </div>
+                {canDeleteTerm && (
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 px-4 py-3">
+                    <p className="min-w-0 flex-1 basis-48 break-keep text-slate-700">
+                      {activeTerm.name} {activeTerm.semester}학기는 비어 있습니다. 잘못 만들었다면 지울 수
+                      있습니다.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={handleDeleteTerm}
+                      className={BTN.danger}
+                    >
+                      <Trash2 className="h-4 w-4" /> 이 학기 삭제
+                    </button>
+                  </div>
+                )}
               </form>
 
               <MemberSection

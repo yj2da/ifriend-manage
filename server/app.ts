@@ -214,11 +214,18 @@ app.post('/api/terms', (req, res) => {
     year: number;
     semester: 1 | 2;
   };
-  if (!name || !year || (semester !== 1 && semester !== 2)) {
+  const validYear = Number.isInteger(Number(year)) && Number(year) >= 2020 && Number(year) <= 2100;
+  if (!plainName(name) || !validYear || (semester !== 1 && semester !== 2)) {
     res.status(400).json({ error: '기수명, 연도, 학기를 올바르게 입력하세요.' });
     return;
   }
   const db = loadDb();
+  const isSame = (t: Term) =>
+    plainName(t.name) === plainName(name) && t.year === Number(year) && t.semester === semester;
+  if (db.terms.some(isSame)) {
+    res.status(409).json({ error: `${year}년 ${name.trim()} ${semester}학기는 이미 있습니다.` });
+    return;
+  }
   const newTerm: Term = {
     id: uid('term'),
     name: name.trim(),
@@ -230,6 +237,31 @@ app.post('/api/terms', (req, res) => {
   db.activeTermId = newTerm.id;
   saveDb(db);
   res.json(newTerm);
+});
+
+// 잘못 만든 학기 지우기. 내용이 하나라도 있으면 지우지 않습니다.
+app.delete('/api/terms/:id', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const { id } = req.params;
+  const db = loadDb();
+  if (!db.terms.some((t) => t.id === id)) {
+    res.status(404).json({ error: '학기를 찾을 수 없습니다. 이미 삭제되었을 수 있습니다.' });
+    return;
+  }
+  const used = [db.members, db.majorEvents, db.tasks, db.changeRequests].some((list) =>
+    list.some((x) => x.termId === id)
+  );
+  // 28-1은 앱이 항상 두는 기본 학기입니다(db.ts).
+  if (used || id === '28-1') {
+    res.status(409).json({ error: '일정, 업무, 명단이 있는 학기와 기본 학기는 삭제할 수 없습니다.' });
+    return;
+  }
+  db.terms = db.terms.filter((t) => t.id !== id);
+  db.editWindows = db.editWindows.filter((w) => w.termId !== id);
+  db.publishedMonths = db.publishedMonths?.filter((k) => !k.startsWith(`${id}:`));
+  if (db.activeTermId === id) db.activeTermId = db.terms[0].id;
+  saveDb(db);
+  res.json({ ok: true });
 });
 
 // === Major Events + Recommended Tasks ===
@@ -413,6 +445,10 @@ app.put('/api/edit-windows', (req, res) => {
     res.status(400).json({ error: '월별 수정 기간 정보가 누락되었습니다.' });
     return;
   }
+  if (!win.startDate || !win.endDate || win.endDate < win.startDate) {
+    res.status(400).json({ error: '종료 날짜는 시작 날짜와 같거나 뒤여야 합니다.' });
+    return;
+  }
   const db = loadDb();
   const idx = db.editWindows.findIndex((w) => w.key === win.key);
   if (idx === -1) {
@@ -478,7 +514,7 @@ app.post('/api/change-requests', (req, res) => {
   const db = loadDb();
   // Enforce edit window for department heads
   if (auth.role !== 'president') {
-    const win = db.editWindows.find((w) => w.key === windowKey);
+    const win = db.editWindows.find((w) => w.key === windowKey && w.termId === termId);
     const today = getTodayStr();
     const isOpen =
       win &&
@@ -494,7 +530,13 @@ app.post('/api/change-requests', (req, res) => {
   }
 
   const beforeSnapshot = targetTaskId
-    ? db.tasks.find((t) => t.id === targetTaskId && canSeeTask(auth, t, db))
+    ? db.tasks.find(
+        (t) =>
+          t.id === targetTaskId &&
+          t.termId === termId &&
+          t.department === department &&
+          canSeeTask(auth, t, db)
+      )
     : undefined;
 
   if ((action === 'update' || action === 'delete') && !beforeSnapshot) {
@@ -595,10 +637,17 @@ app.post('/api/change-requests/:id/review', (req, res) => {
 app.post('/api/members', (req, res) => {
   if (!requirePresident(req, res)) return;
   const db = loadDb();
-  const member: Member = {
-    ...(req.body as Omit<Member, 'id'>),
-    id: uid('m'),
-  };
+  const input = readMemberInput(req.body);
+  const { termId } = req.body as Partial<Member>;
+  if (!input || !termId || !db.terms.some((t) => t.id === termId)) {
+    res.status(400).json({ error: '이름과 부서를 확인해 주세요.' });
+    return;
+  }
+  if (db.members.some((m) => m.termId === termId && plainName(m.name) === plainName(input.name))) {
+    res.status(409).json({ error: `${input.name} 님은 이미 명단에 있습니다.` });
+    return;
+  }
+  const member: Member = { ...input, id: uid('m'), termId };
   db.members.push(member);
   saveDb(db);
   res.json(member);
@@ -706,7 +755,16 @@ app.put('/api/roles', (req, res) => {
     return;
   }
   const db = loadDb();
-  db.roles = roles;
+  // 접속코드만 바꿉니다. 빈칸으로 저장하면 그 역할은 아무도 로그인할 수 없으므로 막습니다.
+  const next = db.roles.map((cur) => {
+    const pin = roles.find((r) => r?.role === cur.role)?.pin;
+    return { ...cur, pin: typeof pin === 'string' ? pin.trim() : '' };
+  });
+  if (next.some((r) => !r.pin)) {
+    res.status(400).json({ error: '접속코드는 비워 둘 수 없습니다. 모든 역할의 코드를 입력해 주세요.' });
+    return;
+  }
+  db.roles = next;
   db.initialPinSetupDone = true;
   saveDb(db);
   res.json(db.roles);

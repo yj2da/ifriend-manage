@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckSquare, Square, CalendarPlus } from 'lucide-react';
+import { CheckSquare, Square, CalendarPlus, Trash2 } from 'lucide-react';
 import {
   DEPT_META,
   type MajorEvent,
@@ -27,6 +27,8 @@ interface MajorEventModalProps {
     recommendedTasks: Omit<TaskItem, 'id'>[]
   ) => Promise<void>;
   onUpdate: (event: Omit<MajorEvent, 'id' | 'termId'>, moveTasks: boolean) => Promise<void>;
+  /** 삭제를 취소하면 false를 돌려줍니다. */
+  onDelete: (event: MajorEvent) => Promise<boolean>;
 }
 
 const EVENT_TYPE_OPTIONS: { value: MajorEventType; label: string; desc: string }[] = [
@@ -48,6 +50,7 @@ export const MajorEventModal: React.FC<MajorEventModalProps> = ({
   onClose,
   onSubmit,
   onUpdate,
+  onDelete,
 }) => {
   const defaultDate = `${defaultYear}-${String(defaultMonth).padStart(2, '0')}-15`;
   const [type, setType] = useState<MajorEventType>(editing?.type || 'regular_event');
@@ -142,6 +145,16 @@ export const MajorEventModal: React.FC<MajorEventModalProps> = ({
     }
   };
 
+  const handleDelete = async () => {
+    if (!editing) return;
+    setSaving(true);
+    try {
+      if (await onDelete(editing)) onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const datesChanged =
     Boolean(editing) && (date !== editing?.date || draftEvent.endDate !== editing?.endDate);
   const askMoveTasks = datesChanged && linkedTaskCount > 0;
@@ -156,6 +169,16 @@ export const MajorEventModal: React.FC<MajorEventModalProps> = ({
       onSubmit={handleSave}
       footer={
         <>
+          {editing && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleDelete}
+              className={`${BTN.danger} mr-auto`}
+            >
+              <Trash2 className="h-4 w-4" /> 삭제
+            </button>
+          )}
           <button type="button" onClick={onClose} className={BTN.secondary}>
             취소
           </button>
