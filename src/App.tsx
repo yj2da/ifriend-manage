@@ -112,7 +112,7 @@ export function App() {
   const [selectedDate, setSelectedDate] = useState('');
   const [taskQuery, setTaskQuery] = useState('');
   const [taskListScope, setTaskListScope] = useState<'all' | 'remaining'>('all');
-  const [onlyMyTasks, setOnlyMyTasks] = useState<boolean>(true);
+  const [onlyMyTasks, setOnlyMyTasks] = useState<boolean>(() => Boolean(session?.memberDepartment));
   const [mobileTab, setMobileTab] = useState<'calendar' | 'list'>('calendar');
   const [isSmallScreen, setIsSmallScreen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
@@ -414,12 +414,13 @@ export function App() {
     setLoginNotice('');
     chooseTerm(null);
     shownTermId.current = null;
-    setOnlyMyTasks(true);
-    setSelectedDept(auth.department);
+    // 명단에서 찾은 부원은 자기 부서와 맡은 업무부터 보여 줍니다.
+    setOnlyMyTasks(Boolean(auth.memberDepartment));
+    setSelectedDept(auth.memberDepartment || auth.department);
     updateSession(auth);
   };
 
-  /** 회장단이 기수 선택 화면에서 고르면, 처음 준비할 일이 있을 때 이어서 엽니다. */
+  /** 회장단이 기수를 고르면, PC에서는 처음 준비할 일을 이어서 엽니다. (모바일은 일정만) */
   const handleSelectTermFromGate = (term: Term) => {
     if (!state) return;
     const month = getDefaultMonth(term, state.serverToday);
@@ -428,6 +429,7 @@ export function App() {
     shownTermId.current = term.id;
     setSelectedMonth(month);
     setSelectedDept('all');
+    if (isMobileUI) return;
     if (!state.initialPinSetupDone) {
       setPinSetupOpen(true);
       return;
@@ -800,7 +802,11 @@ export function App() {
           onChange={(e) => handleChangeMemberProfile(e.target.value)}
           className={INPUT_CLASS}
         >
-          <option value="">전체 부원</option>
+          <option value="">
+            {activeMemberName && !termMembers.some((m) => m.name === activeMemberName)
+              ? `${activeMemberName} (명단 등록 전)`
+              : '전체 부원'}
+          </option>
           {termMembers
             .filter((m) => m.department !== 'president')
             .map((m) => (
@@ -1015,7 +1021,11 @@ export function App() {
               {offlineNotice}
               {memberFilter}
               {noMyTasks}
-              {recommendBanner}
+              {isPresident && !state.initialPinSetupDone && (
+                <p className="rounded-xl bg-indigo-50 px-4 py-3 text-sm text-slate-800">
+                  초기 세팅은 PC에서 해 주세요.
+                </p>
+              )}
 
               {mobileTab === 'calendar' ? (
                 <MobileCalendarView
@@ -1525,7 +1535,7 @@ export function App() {
       />
 
       <SemesterRecommendModal
-        open={recommendOpen}
+        open={recommendOpen && !isMobileUI}
         termName={activeTerm.name}
         year={activeTerm.year}
         bundle={remainingMonthPreset}
@@ -1534,7 +1544,7 @@ export function App() {
       />
 
       <InitialPinSetupModal
-        open={pinSetupOpen}
+        open={pinSetupOpen && !isMobileUI}
         termName={activeTerm.name}
         roles={state.roles}
         onClose={() => {

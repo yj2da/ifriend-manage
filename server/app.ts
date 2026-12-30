@@ -91,32 +91,50 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.post('/api/auth/login', (req, res) => {
-  // 부장은 kind만 보내면 접속코드로 부서를 찾습니다. 같은 코드를 쓰는 부서가 여럿이면 고르게 합니다.
-  const { kind, role, pin } = req.body as {
-    kind?: 'president' | 'dept' | 'member';
-    role?: RoleId;
-    pin?: string;
-  };
-  const matches = loadDb().roles.filter(
-    (r) =>
-      r.pin === pin &&
-      (kind === 'dept' ? r.role.startsWith('dept_') : r.role === kind) &&
-      (!role || r.role === role)
-  );
-  if (!pin || matches.length === 0) {
+  const { role, pin, name } = req.body as { role?: RoleId; pin?: string; name?: string };
+  const db = loadDb();
+  const found = db.roles.find((r) => r.role === role && r.pin === pin);
+  if (!pin || !found) {
     res.status(401).json({ error: '접속코드(PIN)가 올바르지 않습니다.' });
     return;
   }
-  if (matches.length > 1) {
-    res.json({ choices: matches.map((r) => ({ role: r.role, label: r.label })) });
-    return;
-  }
-  const [found] = matches;
-  res.json({
+  const session = {
     role: found.role,
     label: found.label,
     department: found.department,
     pin: found.pin,
+  };
+  if (found.role !== 'member') {
+    res.json(session);
+    return;
+  }
+
+  // 부원은 명단에서 이름을 찾아 부서를 정합니다. 명단이 아직 없으면 입력한 이름 그대로 씁니다.
+  const plain = (s = '') => s.replace(/\s/g, '');
+  if (!plain(name)) {
+    res.status(400).json({ error: '이름을 입력해 주세요.' });
+    return;
+  }
+  const termOrder = (id: string) => {
+    const t = db.terms.find((x) => x.id === id);
+    return t ? t.year * 10 + t.semester : 0;
+  };
+  const roster = db.members
+    .filter((m) => m.department !== 'president' && !PRESIDENT_ONLY_TERM_IDS.has(m.termId))
+    .sort((a, b) => termOrder(b.termId) - termOrder(a.termId));
+  const member = roster.find((m) => plain(m.name) === plain(name));
+  if (roster.length > 0 && !member) {
+    res.status(404).json({
+      error: '명단에 없는 이름입니다. 이름을 다시 확인하거나 회장단에게 명단 등록을 요청해 주세요.',
+    });
+    return;
+  }
+  const memberName = member?.name || name!.trim();
+  res.json({
+    ...session,
+    label: `${memberName} (부원)`,
+    memberName,
+    memberDepartment: member?.department,
   });
 });
 

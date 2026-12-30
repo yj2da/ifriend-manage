@@ -33,9 +33,6 @@ export class ApiError extends Error {
   }
 }
 
-/** president = 관리자 로그인, dept = 부장, member = 부원 */
-export type LoginKind = 'president' | 'dept' | 'member';
-
 async function request<T>(
   url: string,
   options: RequestInit = {},
@@ -66,11 +63,11 @@ export const api = {
   getState: (session?: AuthSession | null) =>
     request<ServerState>('/api/state', {}, session),
 
-  /** 여러 부서가 같은 접속코드를 쓰면 choices가 오고, 고른 role로 다시 요청합니다. */
-  login: (kind: LoginKind, pin: string, role?: RoleId) =>
-    request<AuthSession | { choices: { role: RoleId; label: string }[] }>('/api/auth/login', {
+  /** 부원은 이름도 함께 보냅니다. */
+  login: (role: RoleId, pin: string, name?: string) =>
+    request<AuthSession>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ kind, role, pin }),
+      body: JSON.stringify({ role, pin, name }),
     }),
 
   createTerm: (
