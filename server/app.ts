@@ -10,8 +10,9 @@ import {
   runWithDb,
   saveDb,
 } from './db.ts';
-import { applyMajorEventChange } from '../shared/recommender.ts';
+import { applyMajorEventChange, getMonthKey } from '../shared/recommender.ts';
 import { copyTaskFields, getChangedFields, TASK_FIELDS } from '../shared/taskChanges.ts';
+import { isEventVisible, isTaskVisible } from '../shared/visibility.ts';
 import type {
   AppDatabase,
   ChangeRequest,
@@ -74,6 +75,17 @@ function getRoleFromHeader(req: express.Request): RoleConfig | null {
   const db = loadDb();
   const found = db.roles.find((r) => r.role === roleId && r.pin === pin);
   return found || null;
+}
+
+/** 회장단이 아니면 회장단 전용 업무와 비공개인 달의 업무를 볼 수 없습니다. */
+function canSeeTask(role: RoleId, t: TaskItem, db: AppDatabase): boolean {
+  if (role === 'president') return true;
+  return (
+    !t.presidentOnly &&
+    t.department !== 'president' &&
+    !PRESIDENT_ONLY_TERM_IDS.has(t.termId) &&
+    isTaskVisible(role, t, db)
+  );
 }
 
 function requirePresident(req: express.Request, res: express.Response): RoleConfig | null {
@@ -164,16 +176,12 @@ app.get('/api/state', (req, res) => {
     majorEvents: isPres
       ? db.majorEvents
       : db.majorEvents.filter(
-          (e) => !e.presidentOnly && !PRESIDENT_ONLY_TERM_IDS.has(e.termId)
+          (e) =>
+            !e.presidentOnly &&
+            !PRESIDENT_ONLY_TERM_IDS.has(e.termId) &&
+            isEventVisible(auth.role, e, db)
         ),
-    tasks: isPres
-      ? db.tasks
-      : db.tasks.filter(
-          (t) =>
-            !t.presidentOnly &&
-            t.department !== 'president' &&
-            !PRESIDENT_ONLY_TERM_IDS.has(t.termId)
-        ),
+    tasks: db.tasks.filter((t) => canSeeTask(auth.role, t, db)),
     members: isPres
       ? db.members
       : db.members.filter(
@@ -181,10 +189,12 @@ app.get('/api/state', (req, res) => {
         ),
     editWindows: isPres
       ? db.editWindows
-      : db.editWindows.filter((w) => !PRESIDENT_ONLY_TERM_IDS.has(w.key.split('_')[0])),
+      : db.editWindows.filter((w) => !PRESIDENT_ONLY_TERM_IDS.has(w.termId)),
     changeRequests: isPres
       ? db.changeRequests
-      : db.changeRequests.filter((r) => !PRESIDENT_ONLY_TERM_IDS.has(r.termId)),
+      : db.changeRequests.filter(
+          (r) => r.department === auth.department && !PRESIDENT_ONLY_TERM_IDS.has(r.termId)
+        ),
     // Only expose PINs to president
     roles: db.roles.map((r) =>
       isPres
@@ -372,11 +382,7 @@ app.put('/api/tasks/:id/completed', (req, res) => {
   }
   const db = loadDb();
   const isPres = auth.role === 'president';
-  const task = db.tasks.find(
-    (t) =>
-      t.id === req.params.id &&
-      (isPres || (!t.presidentOnly && !PRESIDENT_ONLY_TERM_IDS.has(t.termId)))
-  );
+  const task = db.tasks.find((t) => t.id === req.params.id && canSeeTask(auth.role, t, db));
   if (!task) {
     res.status(404).json({ error: '업무를 찾을 수 없습니다. 이미 삭제되었을 수 있습니다.' });
     return;
@@ -415,6 +421,30 @@ app.put('/api/edit-windows', (req, res) => {
   }
   saveDb(db);
   res.json(win);
+});
+
+app.delete('/api/edit-windows/:key', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const db = loadDb();
+  db.editWindows = db.editWindows.filter((w) => w.key !== req.params.key);
+  saveDb(db);
+  res.json({ ok: true });
+});
+
+// === Published Months (부원까지 공개) ===
+app.put('/api/published-months', (req, res) => {
+  if (!requirePresident(req, res)) return;
+  const { key, published } = req.body as { key?: string; published?: boolean };
+  const db = loadDb();
+  const exists = db.terms.some((t) => t.months.some((m) => getMonthKey(t.id, t.year, m) === key));
+  if (!key || !exists || typeof published !== 'boolean') {
+    res.status(400).json({ error: '공개할 달이 올바르지 않습니다.' });
+    return;
+  }
+  const others = (db.publishedMonths || []).filter((k) => k !== key);
+  db.publishedMonths = published ? [...others, key] : others;
+  saveDb(db);
+  res.json({ publishedMonths: db.publishedMonths });
 });
 
 // === Change Requests (Department Heads -> President Approval) ===
@@ -463,7 +493,7 @@ app.post('/api/change-requests', (req, res) => {
   }
 
   const beforeSnapshot = targetTaskId
-    ? db.tasks.find((t) => t.id === targetTaskId)
+    ? db.tasks.find((t) => t.id === targetTaskId && canSeeTask(auth.role, t, db))
     : undefined;
 
   if ((action === 'update' || action === 'delete') && !beforeSnapshot) {
@@ -649,6 +679,10 @@ app.post('/api/restore', (req, res) => {
     tasks: backup.tasks,
     rules: backup.rules,
     editWindows: backup.editWindows,
+    // 공개 기능이 생기기 전의 백업이면 지금 공개 상태를 유지합니다.
+    publishedMonths: Array.isArray(backup.publishedMonths)
+      ? backup.publishedMonths
+      : current.publishedMonths,
     changeRequests: backup.changeRequests,
   });
   res.json({ ok: true });

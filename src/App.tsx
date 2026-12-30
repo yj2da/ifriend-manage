@@ -4,6 +4,8 @@ import {
   CalendarPlus,
   CircleHelp,
   ClipboardList,
+  Eye,
+  EyeOff,
   Inbox,
   Lock,
   LogOut,
@@ -30,6 +32,7 @@ import {
   type WorkDeptId,
 } from '../shared/types';
 import { getMonthKey } from '../shared/recommender';
+import { isMonthVisible } from '../shared/visibility';
 import { getSemester1Preset } from '../shared/semester1Presets';
 import { api, ApiError, type AuthSession, type ServerState } from './api';
 import { CalendarGrid } from './components/CalendarGrid';
@@ -254,14 +257,19 @@ export function App() {
   }, [state, termId]);
 
   // 처음 열거나 기수를 바꾸면 이번 달을 먼저 보여 줍니다.
+  // 이번 달이 비공개면 볼 수 있는 가장 가까운 다음 달, 없으면 마지막으로 공개된 달을 엽니다.
   const shownTermId = useRef<string | null>(null);
   useEffect(() => {
-    if (!activeTerm || !state) return;
+    if (!activeTerm || !state || !session) return;
     if (shownTermId.current !== activeTerm.id || !activeTerm.months.includes(selectedMonth)) {
       shownTermId.current = activeTerm.id;
-      setSelectedMonth(getDefaultMonth(activeTerm, state.serverToday));
+      const month = getDefaultMonth(activeTerm, state.serverToday);
+      const open = activeTerm.months.filter((m) =>
+        isMonthVisible(session.role, getMonthKey(activeTerm.id, activeTerm.year, m), state)
+      );
+      setSelectedMonth(open.find((m) => m >= month) ?? open[open.length - 1] ?? month);
     }
-  }, [activeTerm, state, selectedMonth]);
+  }, [activeTerm, state, session, selectedMonth]);
 
   const isPresident = session?.role === 'president';
   const isMemberOnly = session?.role === 'member';
@@ -309,6 +317,11 @@ export function App() {
     [state, currentWindowKey]
   );
 
+  const isPublished = Boolean(state?.publishedMonths?.includes(currentWindowKey));
+  const isMonthHidden = Boolean(
+    state && session && !isMonthVisible(session.role, currentWindowKey, state)
+  );
+
   const isEditWindowOpen = useMemo(() => {
     if (!currentEditWindow || !state) return false;
     if (currentEditWindow.forceOpen) return true;
@@ -337,9 +350,9 @@ export function App() {
   }, [termTasks, isMemberOnly, onlyMyTasks, activeMemberName, activeMemberDept]);
 
   const monthTasks = useMemo(() => {
-    if (!activeTerm) return [];
+    if (!activeTerm || isMonthHidden) return [];
     return getTasksForMonth(displayTermTasks, activeTerm.year, selectedMonth, termMajorEvents);
-  }, [displayTermTasks, activeTerm, selectedMonth, termMajorEvents]);
+  }, [displayTermTasks, activeTerm, selectedMonth, termMajorEvents, isMonthHidden]);
 
   const todayStr = state?.serverToday || new Date().toISOString().slice(0, 10);
 
@@ -601,6 +614,24 @@ export function App() {
     await fetchState(session);
   };
 
+  const handleDeleteEditWindow = async (key: string) => {
+    if (!session) return;
+    await api.deleteEditWindow(key, session);
+    await fetchState(session);
+  };
+
+  const handleTogglePublished = async () => {
+    if (!session) return;
+    const message = isPublished
+      ? `${selectedMonth}월 일정을 비공개로 바꿀까요?\n${
+          currentEditWindow ? '회장단과 부장만' : '회장단만'
+        } 볼 수 있게 됩니다.`
+      : `${selectedMonth}월 일정을 부장과 부원 모두에게 공개할까요?\n회장단 전용 일정은 계속 보이지 않습니다.`;
+    if (!window.confirm(message)) return;
+    await api.setMonthPublished(currentWindowKey, !isPublished, session);
+    await fetchState(session);
+  };
+
   /** 수정할 수 있으면 편집 창을, 아니면 이유와 함께 상세 내용을 보여 줍니다. */
   const openTask = (task: TaskItem) => {
     if (isPresident) {
@@ -813,7 +844,22 @@ export function App() {
       plain
       value={selectedMonth}
       onChange={setSelectedMonth}
-      options={activeTerm.months.map((m) => ({ value: m, label: `${m}월` }))}
+      options={activeTerm.months.map((m) => {
+        const key = getMonthKey(activeTerm.id, activeTerm.year, m);
+        // 부원이 볼 수 없는 달에 자물쇠를 붙입니다.
+        const locked = !state.publishedMonths?.includes(key);
+        return {
+          value: m,
+          label: (
+            <span className="relative">
+              {m}월
+              {locked && (
+                <Lock aria-label="비공개" className="absolute -right-2.5 -top-0.5 h-2.5 w-2.5 text-slate-500" />
+              )}
+            </span>
+          ),
+        };
+      })}
     />
   );
 
@@ -863,6 +909,51 @@ export function App() {
         />
         내 담당 업무만 보기
       </label>
+    </div>
+  );
+
+  const publishStatus = !isMemberOnly && !isMonthHidden && (
+    <div className="flex items-center justify-between gap-2 px-3">
+      <div className="min-w-0">
+        <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-800">
+          {isPublished ? (
+            <Eye className="h-4 w-4 shrink-0 text-emerald-700" />
+          ) : (
+            <EyeOff className="h-4 w-4 shrink-0 text-slate-500" />
+          )}
+          {selectedMonth}월 {isPublished ? '공개' : '비공개'}
+        </div>
+        <div className="mt-0.5 text-xs text-slate-600">
+          {isPublished
+            ? '부장·부원 모두 볼 수 있음'
+            : currentEditWindow
+              ? '회장단·부장만 볼 수 있음'
+              : '회장단만 볼 수 있음'}
+        </div>
+      </div>
+      {isPresident && (
+        <button
+          type="button"
+          onClick={handleTogglePublished}
+          className={`h-9 shrink-0 rounded-lg px-2.5 text-xs font-semibold ${
+            isPublished
+              ? 'text-slate-700 hover:bg-slate-100'
+              : 'bg-indigo-200 text-indigo-950 hover:bg-indigo-300'
+          }`}
+        >
+          {isPublished ? '비공개로' : '공개하기'}
+        </button>
+      )}
+    </div>
+  );
+
+  const hiddenMonthNotice = (
+    <div className="rounded-xl border border-slate-200 bg-white px-5 py-12 text-center">
+      <Lock className="mx-auto h-6 w-6 text-slate-400" />
+      <p className="mt-3 break-keep text-base font-bold text-slate-900">
+        {selectedMonth}월 일정은 아직 공개되지 않았습니다
+      </p>
+      <p className="mt-1 break-keep text-sm text-slate-600">회장단이 공개하면 여기에 나옵니다.</p>
     </div>
   );
 
@@ -932,6 +1023,7 @@ export function App() {
 
   // 부원이 '내 담당 업무만'을 켰는데 배정된 업무가 없을 때
   const noMyTasks = isMemberOnly &&
+    !isMonthHidden &&
     onlyMyTasks &&
     activeMemberName &&
     monthTasks.length === 0 && (
@@ -1057,6 +1149,7 @@ export function App() {
               </div>
 
               {offlineNotice}
+              {publishStatus && <div className="rounded-xl bg-white py-2.5">{publishStatus}</div>}
               {memberFilter}
               {noMyTasks}
               {isPresident && !state.initialPinSetupDone && (
@@ -1065,7 +1158,9 @@ export function App() {
                 </p>
               )}
 
-              {mobileTab === 'calendar' ? (
+              {isMonthHidden ? (
+                hiddenMonthNotice
+              ) : mobileTab === 'calendar' ? (
                 <MobileCalendarView
                   year={activeTerm.year}
                   month={selectedMonth}
@@ -1170,8 +1265,9 @@ export function App() {
               )}
               <button
                 type="button"
+                disabled={isMonthHidden}
                 onClick={() => setPrintOpen(true)}
-                className={`${NAV_ITEM} text-slate-600`}
+                className={`${NAV_ITEM} text-slate-600 disabled:opacity-40`}
               >
                 <span className={NAV_ICON}>
                   <Printer className="h-5 w-5" />
@@ -1250,6 +1346,7 @@ export function App() {
                   })}
                 </nav>
 
+                {publishStatus}
                 {editWindowStatus}
               </div>
 
@@ -1315,7 +1412,12 @@ export function App() {
                         { value: 'list', label: '업무 리스트' },
                       ]}
                     />
-                    <button type="button" onClick={() => setPrintOpen(true)} className={BTN.secondary}>
+                    <button
+                      type="button"
+                      disabled={isMonthHidden}
+                      onClick={() => setPrintOpen(true)}
+                      className={BTN.secondary}
+                    >
                       <Printer className="h-4 w-4" />
                       PDF
                     </button>
@@ -1360,7 +1462,9 @@ export function App() {
                 {noMyTasks}
                 {recommendBanner}
 
-                {viewMode === 'calendar' ? (
+                {isMonthHidden ? (
+                  hiddenMonthNotice
+                ) : viewMode === 'calendar' ? (
                   <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_15rem] gap-6 xl:grid-cols-[minmax(0,1fr)_18rem] xl:grid-rows-[minmax(0,1fr)] 2xl:grid-cols-[minmax(0,1fr)_21rem]">
                     <CalendarGrid
                       year={activeTerm.year}
@@ -1451,9 +1555,9 @@ export function App() {
         termName={activeTerm.name}
         year={activeTerm.year}
         month={selectedMonth}
-        majorEvents={termMajorEvents}
-        tasks={displayTermTasks}
-        feedbackSourceTasks={termTasks}
+        majorEvents={isMonthHidden ? [] : termMajorEvents}
+        tasks={isMonthHidden ? [] : displayTermTasks}
+        feedbackSourceTasks={isMonthHidden ? [] : termTasks}
         members={termMembers}
         config={printConfig}
       />
@@ -1514,8 +1618,10 @@ export function App() {
         year={activeTerm.year}
         month={selectedMonth}
         currentWindow={currentEditWindow}
+        isPublished={isPublished}
         onClose={() => setEditWindowOpen(false)}
         onSave={handleSaveEditWindow}
+        onDelete={handleDeleteEditWindow}
       />
 
       <SettingsModal

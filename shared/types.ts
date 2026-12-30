@@ -144,6 +144,8 @@ export interface AppDatabase {
   tasks: TaskItem[];
   rules: RecommendationRule[];
   editWindows: EditWindow[];
+  /** 부원까지 공개한 달. getMonthKey 값이며, 없으면 비공개입니다. */
+  publishedMonths?: string[];
   changeRequests: ChangeRequest[];
 }
 

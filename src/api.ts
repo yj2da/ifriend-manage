@@ -157,6 +157,20 @@ export const api = {
       session
     ),
 
+  deleteEditWindow: (key: string, session: AuthSession) =>
+    request<{ ok: boolean }>(
+      `/api/edit-windows/${encodeURIComponent(key)}`,
+      { method: 'DELETE' },
+      session
+    ),
+
+  setMonthPublished: (key: string, published: boolean, session: AuthSession) =>
+    request<{ publishedMonths: string[] }>(
+      '/api/published-months',
+      { method: 'PUT', body: JSON.stringify({ key, published }) },
+      session
+    ),
+
   submitChangeRequest: (
     payload: {
       termId: string;
