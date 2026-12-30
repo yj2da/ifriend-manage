@@ -93,6 +93,16 @@ const html = `<!doctype html>
       input[type="date"]::-webkit-date-and-time-value {
         text-align: left;
       }
+      /* 아이폰 전용: 날짜 칸이 block이면 글자가 위로 붙으므로 flex로 세로 가운데에 둡니다. */
+      @supports (-webkit-touch-callout: none) {
+        input[type="date"] {
+          display: flex !important;
+          align-items: center;
+        }
+        input[type="date"]::-webkit-date-and-time-value {
+          margin: 0;
+        }
+      }
       @media (max-width: 767px) {
         /* 아이폰은 16px보다 작은 입력칸을 누르면 화면을 확대해 옆으로 밀립니다. */
         input, select, textarea {
